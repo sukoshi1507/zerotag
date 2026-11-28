@@ -1,5 +1,20 @@
 # ZeroTag – working notes (formerly pixljszero; the local directory was renamed to `zerotag` on 2026-11-19, matching the git remote)
 
+## Workspace `zerostack/` (since 2026-11-27)
+- `~/Documents/githubsuko/zerostack/` groups the CardputerZero projects, each one an independent git repo (own remote, no merged history):
+  `zerotag` (this one), `zerocart` (Rust, Cargo workspace `crates/`), `zerotier` (Rust, same layout, ex gbxflash), `zerostack-logos`
+  (icon family sources: zerotag/zerocart/zerotier svg + make_*.py), `zeroptimize` (Rust app, github.com/sukoshi1507/zeroptimize, v0.1.1 published and installed on the device on 2026-11-28; the
+  original script it is inspired by, xnohat/optimize-cardputer-zero, is kept git-ignored in its reference/ folder) and `CardputerZeroApps` (C++/CMake template + shared `.cache`). Goal: factor what they share
+  (canvas/font/input/fb code copied from zerotag into zerocart/zerotier, build-deb script, publish procedure, icons) later.
+- Sibling paths (`../zerocart`, `../CardputerZeroApps/.cache`) still hold because the projects stay neighbours. `legacy/.cache` is now a
+  relative symlink (`../../CardputerZeroApps/.cache`). The CMake caches in `CardputerZeroApps/build/*` still contain the old absolute paths
+  (regenerate them instead of editing).
+- GOTCHA after moving a Rust project: tests that use `env!("CARGO_MANIFEST_DIR")` keep the OLD path in their binaries because cargo does not
+  rebuild when no source changed (symptom: "cannot open .../githubsuko/zerotag/..." or catalogue tests failing). Fix: `touch` the crate
+  roots (lib.rs/main.rs) or `cargo clean`. Done for zerotag, zerocart and zerotier on 2026-11-27, all tests green.
+- Claude Code memory/sessions are keyed by the project path: start sessions from the new path.
+
+
 Amiibo emulator for the M5Stack CardputerZero + Cap CC1101 (ST25R3916 NFC front end). Started from the
 CardputerZero application template (MIT). Inspired by pixl.js (GPL-2.0) but **no pixl.js code is copied**:
 the project stays MIT, written from the public format, amiitool (MIT) and M5Unit-NFC (MIT). Do not paste
