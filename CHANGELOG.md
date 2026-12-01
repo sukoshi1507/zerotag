@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.2
+## 1.0.2 (2026-12-01)
 
 - Fixes the app not starting on a stock Debian image: it asked for `NotoSansCJK-Medium.ttc`, which the `fonts-noto-cjk` package does not ship (only Regular and Bold), and quit at once with nothing on screen. The fonts now fall back from Medium to Bold to Regular, so any Noto Sans CJK file is enough.
 
@@ -34,4 +34,4 @@ Complete rewrite in Rust (the C++ sources stay in `legacy/` for reference). Same
 - Amiibo thumbnails included for display, the Cap is enabled from the app with your sudo password, full keyboard mapping (Shift and Sym).
 - If you installed 0.3.0 and want to clean up: `sudo systemctl disable zerotag-spi.service` (a harmless dangling link otherwise).
 
-Versions 0.3.0 to 0.3.3 were first releases of the C++ version (see the GitHub releases page).
+Earlier versions (0.3.0 to 0.3.3, C++) are not listed here.
