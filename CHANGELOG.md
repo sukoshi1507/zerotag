@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4 (2026-12-03)
+
+- Fixes closing the app while the help was shown over a running emulation: what the reader had written on the tag was
+  not saved.
+
 ## 1.0.3 (2026-12-03)
 
 - Esc: a short press on the library clears the filter, then quits. A long press no longer does anything in the app: it

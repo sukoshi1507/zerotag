@@ -1271,10 +1271,11 @@ impl<H: Hardware> App<H> {
 
     /// Before leaving (also on SIGTERM): saves what the reader wrote and releases the Cap.
     pub fn shutdown(&mut self) {
-        match self.screen {
-            Screen::Emulating => self.stop_emulation(),
-            Screen::Scan => self.leave_scan(),
-            _ => {}
+        // whatever the screen: the help may be showing over a running emulation or scan
+        let scanning = self.screen == Screen::Scan || (self.screen == Screen::Help && self.before_help == Screen::Scan);
+        self.stop_emulation(); // does nothing when none is open
+        if scanning {
+            self.leave_scan();
         }
     }
 
@@ -1890,6 +1891,20 @@ mod tests {
         assert_eq!(e.app.cap_message.as_deref(), Some(tr(Lang::Fr, Str::CapNotYet)));
         press(&mut e.app, Key::Esc);
         assert_eq!(e.app.screen, Screen::Library);
+    }
+
+    #[test]
+    fn closing_under_the_help_still_stops_the_emulation() {
+        let Some(mut e) = env(true, true) else { return };
+        press(&mut e.app, Key::Tab);
+        type_text(&mut e.app, "bokoblin");
+        for _ in 0..3 {
+            press(&mut e.app, Key::Enter); // create, open, emulate
+        }
+        assert_eq!(e.app.screen, Screen::Emulating);
+        press(&mut e.app, Key::Help);
+        e.app.shutdown();
+        assert!(!e.app.hw.emulation_running());
     }
 
     #[test]
