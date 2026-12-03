@@ -33,6 +33,11 @@ pub fn spi_available() -> bool {
     Path::new(&CapConfig::default().spi_device).exists()
 }
 
+/// True when this process can never gain privileges (`NoNewPrivs`), as in the Gh0st OS app sandbox: sudo then fails.
+pub fn no_new_privs() -> bool {
+    std::fs::read_to_string("/proc/self/status").is_ok_and(|s| s.lines().any(|l| l.strip_prefix("NoNewPrivs:").is_some_and(|v| v.trim() == "1")))
+}
+
 fn last_line(text: &str) -> String {
     text.trim_end().lines().last().unwrap_or("").to_owned()
 }

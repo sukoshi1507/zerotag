@@ -111,7 +111,7 @@ HelpTypeSearch	Taper pour chercher un personnage	Type to search a character	入�
 HelpToCatalogue	Aller au catalogue	Go to the catalogue	カタログへ	前往图鉴
 HelpToLibrary	Revenir à la bibliothèque	Back to the library	ライブラリへ戻る	返回资料库
 HelpSettings	Ouvrir les réglages	Open the settings	設定を開く	打开设置
-HelpHoldQuit	Maintenir pour quitter	Hold to quit	長押しで終了	长按退出
+HelpHoldQuit	Effacer, puis quitter	Clear, then quit	消去して終了	清除后退出
 HelpCreate	Créer un amiibo vierge signé	Create a signed blank amiibo	署名済みの空amiiboを作成	创建带签名的空白amiibo
 HelpClearBack	Effacer saisie et filtre, puis retour	Clear the text and filter, then go back	入力と絞り込みを消去、次に戻る	清除输入和筛选，然后返回
 HelpFilter	Filtrer par série, jeu ou type	Filter by series, game or type	シリーズ・ゲーム・種類で絞り込み	按系列、游戏或类型筛选
@@ -131,6 +131,9 @@ CapBusy	Activation…	Enabling…	有効化中…	正在启用…
 CapDone	Cap activé	Cap enabled	Capを有効化しました	Cap已启用
 CapBadPassword	Mot de passe refusé ou sudo indisponible	Password refused or sudo unavailable	パスワードが拒否されたか、sudoが使えません	密码被拒绝，或sudo不可用
 CapFailed	Échec de cap-setup : %s	cap-setup failed: %s	cap-setup失敗: %s	cap-setup失败：%s
+CapSandbox	Gh0st OS bloque sudo. Tape ceci dans Terminal (après chaque démarrage) :	Gh0st OS blocks sudo. Type this in the Terminal (after every boot):	Gh0st OSはsudoを禁止。起動ごとにTerminalで入力:	Gh0st OS 禁止 sudo。每次开机后在 Terminal 输入：
+CapSandboxIsolation	Ou désactive Isolation (Réglages > Apps).	Or turn Isolation off (Settings > Apps).	または設定 > AppsでIsolationを解除。	或在 设置 > Apps 中关闭隔离。
+CapNotYet	Pas encore activé : lance la commande.	Not enabled yet: run the command.	未有効です。コマンドを実行してください。	尚未启用：请运行该命令。
 HintValidate	Valider	Confirm	決定	确认
 HintSkip	Ignorer	Skip	スキップ	跳过
 TabAll	Tous	All	全て	全部

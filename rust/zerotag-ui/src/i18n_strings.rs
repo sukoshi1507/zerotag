@@ -134,6 +134,9 @@ pub enum Str {
     CapDone,
     CapBadPassword,
     CapFailed,
+    CapSandbox,
+    CapSandboxIsolation,
+    CapNotYet,
     HintValidate,
     HintSkip,
     TabAll,
@@ -190,7 +193,7 @@ pub enum Str {
     BadgeSoon,
 }
 
-pub const COUNT: usize = 185;
+pub const COUNT: usize = 188;
 
 /// Indexed by `Str as usize`: [French, English, Japanese, Simplified Chinese].
 pub static TABLE: [[&str; 4]; COUNT] = [
@@ -305,7 +308,7 @@ pub static TABLE: [[&str; 4]; COUNT] = [
     ["Aller au catalogue", "Go to the catalogue", "カタログへ", "前往图鉴"],
     ["Revenir à la bibliothèque", "Back to the library", "ライブラリへ戻る", "返回资料库"],
     ["Ouvrir les réglages", "Open the settings", "設定を開く", "打开设置"],
-    ["Maintenir pour quitter", "Hold to quit", "長押しで終了", "长按退出"],
+    ["Effacer, puis quitter", "Clear, then quit", "消去して終了", "清除后退出"],
     ["Créer un amiibo vierge signé", "Create a signed blank amiibo", "署名済みの空amiiboを作成", "创建带签名的空白amiibo"],
     ["Effacer saisie et filtre, puis retour", "Clear the text and filter, then go back", "入力と絞り込みを消去、次に戻る", "清除输入和筛选，然后返回"],
     ["Filtrer par série, jeu ou type", "Filter by series, game or type", "シリーズ・ゲーム・種類で絞り込み", "按系列、游戏或类型筛选"],
@@ -325,6 +328,9 @@ pub static TABLE: [[&str; 4]; COUNT] = [
     ["Cap activé", "Cap enabled", "Capを有効化しました", "Cap已启用"],
     ["Mot de passe refusé ou sudo indisponible", "Password refused or sudo unavailable", "パスワードが拒否されたか、sudoが使えません", "密码被拒绝，或sudo不可用"],
     ["Échec de cap-setup : %s", "cap-setup failed: %s", "cap-setup失敗: %s", "cap-setup失败：%s"],
+    ["Gh0st OS bloque sudo. Tape ceci dans Terminal (après chaque démarrage) :", "Gh0st OS blocks sudo. Type this in the Terminal (after every boot):", "Gh0st OSはsudoを禁止。起動ごとにTerminalで入力:", "Gh0st OS 禁止 sudo。每次开机后在 Terminal 输入："],
+    ["Ou désactive Isolation (Réglages > Apps).", "Or turn Isolation off (Settings > Apps).", "または設定 > AppsでIsolationを解除。", "或在 设置 > Apps 中关闭隔离。"],
+    ["Pas encore activé : lance la commande.", "Not enabled yet: run the command.", "未有効です。コマンドを実行してください。", "尚未启用：请运行该命令。"],
     ["Valider", "Confirm", "決定", "确认"],
     ["Ignorer", "Skip", "スキップ", "跳过"],
     ["Tous", "All", "全て", "全部"],

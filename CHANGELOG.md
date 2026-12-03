@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.3 (2026-12-03)
+
+- Esc: a short press on the library clears the filter, then quits. A long press no longer does anything in the app: it
+  belongs to Gh0st OS.
+- In the Gh0st OS sandbox, where `sudo` cannot give root, the Cap screen shows the command to type in the Terminal, and
+  Enter looks again.
+- Closing the app saves what the reader wrote on the emulated tag.
+- Gh0st OS: closing the app (Esc held, SIGTERM) now takes its normal way out, in a few milliseconds.
+- The app speaks the Gh0st OS shell link: it pauses cleanly behind other apps; an emulation goes on behind and with the screen dark.
+- The screen and the keyboard are those the launcher names (`LV_LINUX_FBDEV_DEVICE`, `LV_LINUX_KEYBOARD_DEVICE`), with
+  the previous detection as a fallback.
+- A quiet app wakes 4 times a second instead of 50, and still answers a key at once.
+- `.desktop` file: `X-Gh0st-Permissions=network` and `X-Gh0st-Background=true`.
+
 ## 1.0.2 (2026-12-01)
 
 - Fixes the app not starting on a stock Debian image: it asked for `NotoSansCJK-Medium.ttc`, which the `fonts-noto-cjk` package does not ship (only Regular and Bold), and quit at once with nothing on screen. The fonts now fall back from Medium to Bold to Regular, so any Noto Sans CJK file is enough.

@@ -813,9 +813,10 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 
 [[package]]
 name = "zerotag-app"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chrono",
+ "libc",
  "tempfile",
  "zerotag-core",
  "zerotag-ui",
@@ -823,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "zerotag-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "aes",
  "chrono",
@@ -842,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "zerotag-ui"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "ab_glyph",
  "memmap2",

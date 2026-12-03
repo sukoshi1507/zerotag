@@ -70,11 +70,15 @@ there). Without them the app works and shows empty frames.
 
 Backups go in `~/amiibo` (override with `ZEROTAG_AMIIBO_DIR`; keys with `ZEROTAG_KEYS`).
 
+On Gh0st OS 0.6.0 `sudo` cannot give root inside the app sandbox: type the command above in the Terminal (after every
+boot), or turn Isolation off in Settings > Apps > ZeroTag. An emulation goes on with the screen dark or behind
+another app.
+
 ## Using it
 
 | Where | Keys |
 | --- | --- |
-| Library | `Up/Down` choose, `Enter` open, type to filter, `Tab` catalogue, `F1` settings, hold `Esc` quit |
+| Library | `Up/Down` choose, `Enter` open, type to filter, `Tab` catalogue, `F1` settings, `Esc` clears the filter, then quits |
 | Catalogue | type to search, `Enter` create a blank signed amiibo, `Tab` back to the library |
 | Amiibo page | `Enter` emulate, `U` toggle UID rotation, `R` reset with a new UID (twice), `Del` delete (twice) |
 | Emulating | hold the Cap against the console's NFC area; `Esc` stops and saves |

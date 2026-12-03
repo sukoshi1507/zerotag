@@ -10,6 +10,7 @@ name = "zerotag"
 path = "src/main.rs"
 
 [dependencies]
+libc = "0.2"
 zerotag-core = { path = "../zerotag-core" }
 zerotag-ui = { path = "../zerotag-ui" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

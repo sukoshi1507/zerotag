@@ -208,6 +208,8 @@ pub struct App<H: Hardware> {
     cap_password: String,
     cap_message: Option<String>,
     cap_busy: bool,
+    /// Gh0st OS sandbox: sudo is blocked, the command is to be typed in a terminal.
+    pub sandboxed: bool,
     after_cap: Screen,
 
     banner: Option<(String, bool, Instant)>,
@@ -277,6 +279,7 @@ impl<H: Hardware> App<H> {
             cap_password: String::new(),
             cap_message: None,
             cap_busy: false,
+            sandboxed: false,
             after_cap: Screen::Library,
             banner: None,
             battery: None,
@@ -822,9 +825,6 @@ impl<H: Hardware> App<H> {
                 if !long {
                     self.esc_down = true;
                     self.esc_handled = false;
-                } else if self.esc_down && !self.esc_handled && self.screen == Screen::Library && self.lib_query.is_empty() {
-                    self.esc_handled = true;
-                    self.want_quit = true;
                 }
                 return;
             }
@@ -853,6 +853,19 @@ impl<H: Hardware> App<H> {
     }
 
     fn key_cap_setup(&mut self, key: Key) {
+        if self.sandboxed {
+            // nothing to type: Enter looks whether the command has been run in a terminal
+            if key == Key::Enter {
+                if self.hw.spi_available() {
+                    self.check_hardware();
+                    self.say(self.t(Str::CapDone), false);
+                    self.go(self.after_cap);
+                } else {
+                    self.cap_message = Some(self.t(Str::CapNotYet).to_owned());
+                }
+            }
+            return;
+        }
         match key {
             Key::Enter => self.submit_cap_setup(),
             Key::Backspace => {
@@ -1106,6 +1119,8 @@ impl<H: Hardware> App<H> {
                     self.lib_query.clear();
                     self.lib_sel = 0;
                     self.lib_top = 0;
+                } else {
+                    self.want_quit = true; // a long press of Esc belongs to the OS
                 }
             }
             Screen::Catalogue => {
@@ -1247,6 +1262,20 @@ impl<H: Hardware> App<H> {
             return true;
         }
         !self.hw.stats().field && self.last_field.is_none_or(|t| now.duration_since(t) >= DISPLAY_QUIET)
+    }
+
+    /// The screen must stay on: a tag is being emulated or read.
+    pub fn keeps_awake(&self) -> bool {
+        self.hw.emulation_running() || self.screen == Screen::Scan
+    }
+
+    /// Before leaving (also on SIGTERM): saves what the reader wrote and releases the Cap.
+    pub fn shutdown(&mut self) {
+        match self.screen {
+            Screen::Emulating => self.stop_emulation(),
+            Screen::Scan => self.leave_scan(),
+            _ => {}
+        }
     }
 
     pub fn mark_dirty(&mut self) {
@@ -1550,6 +1579,7 @@ impl<H: Hardware> App<H> {
             Screen::CapSetup => cap_setup::render(
                 &mut p,
                 &CapSetupView {
+                    sandboxed: self.sandboxed,
                     lang,
                     password_len: self.cap_password.chars().count(),
                     busy: self.cap_busy,
@@ -1831,21 +1861,35 @@ mod tests {
     }
 
     #[test]
-    fn esc_skips_the_cap_setup_and_a_long_esc_quits_only_from_an_empty_library() {
+    fn esc_skips_the_cap_setup_and_quits_only_from_an_empty_library() {
         let Some(mut e) = env(false, true) else { return };
         press(&mut e.app, Key::Esc);
         assert_eq!(e.app.screen, Screen::Library);
-        // typing a filter: long ESC must not quit
+        // typing a filter: ESC clears it first
         type_text(&mut e.app, "zel");
         e.app.on_routed(Routed::Down(Key::Esc));
         e.app.on_routed(Routed::LongPress(Key::Esc));
         assert!(!e.app.want_quit);
         e.app.on_routed(Routed::Up(Key::Esc));
-        // ... a short ESC clears the filter instead
-        assert!(e.app.lib_query.is_empty());
+        assert!(e.app.lib_query.is_empty() && !e.app.want_quit);
+        // a long press does nothing by itself: it is the OS's
         e.app.on_routed(Routed::Down(Key::Esc));
         e.app.on_routed(Routed::LongPress(Key::Esc));
+        assert!(!e.app.want_quit);
+        e.app.on_routed(Routed::Up(Key::Esc));
         assert!(e.app.want_quit);
+    }
+
+    #[test]
+    fn in_the_sandbox_the_cap_screen_asks_nothing_and_enter_looks_again() {
+        let Some(mut e) = env(false, true) else { return };
+        e.app.sandboxed = true;
+        type_text(&mut e.app, "pw");
+        press(&mut e.app, Key::Enter);
+        assert_eq!(e.app.screen, Screen::CapSetup);
+        assert_eq!(e.app.cap_message.as_deref(), Some(tr(Lang::Fr, Str::CapNotYet)));
+        press(&mut e.app, Key::Esc);
+        assert_eq!(e.app.screen, Screen::Library);
     }
 
     #[test]

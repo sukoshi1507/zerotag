@@ -7,11 +7,12 @@
 
 mod app;
 mod fb;
+mod gh0st;
 mod hw;
 
 use app::{App, Paths, Screen};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use zerotag_core::config::ApplicationConfig;
 use zerotag_core::input::{KeyRouter, Keypad};
 use zerotag_ui::{Canvas, SCREEN_H, SCREEN_W};
@@ -54,6 +55,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // `--sandbox`: shows the sandbox screens on a PC.
+    app.sandboxed = args.iter().any(|a| a == "--sandbox") || zerotag_core::cap_setup::no_new_privs();
     app.debug_screen(arg_value(&args, "--screen").as_deref());
     let emulate = arg_value(&args, "--emulate");
     let max_seconds: u64 = arg_value(&args, "--seconds").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -92,10 +95,16 @@ fn main() {
     let mut last_stats = None;
     let scan_test = arg_value(&args, "--screen").as_deref() == Some("scan");
     let mut last_scan_line = String::new();
-    while !app.want_quit && (max_seconds == 0 || started.elapsed().as_secs() < max_seconds) {
+    gh0st::catch_signals();
+    let mut shell = gh0st::Shell::new(Instant::now());
+    while !app.want_quit && !gh0st::quit_requested() && (max_seconds == 0 || started.elapsed().as_secs() < max_seconds) {
         let now = Instant::now();
+        if shell.follow(now, &mut keypads, &mut router, Keypad::discover) == Some(gh0st::Change::Resume) {
+            framebuffer.invalidate();
+        }
         for kp in &mut keypads {
             for ev in kp.poll() {
+                shell.touch(now);
                 for r in router.on_event(ev, now) {
                     if debug {
                         eprintln!("zerotag: {r:?}");
@@ -108,6 +117,7 @@ fn main() {
             app.on_routed(r);
         }
         app.tick(now);
+        shell.link.awake(app.keeps_awake());
         if scan_test {
             let line = app.scan_status_line();
             if line != last_scan_line {
@@ -122,7 +132,7 @@ fn main() {
                 last_stats = Some(st);
             }
         }
-        if app.take_dirty() {
+        if shell.frame(app.take_dirty(), now) {
             if !app.can_flush(now) {
                 app.mark_dirty(); // a reader is talking to the tag: draw once it has gone
             } else {
@@ -136,7 +146,8 @@ fn main() {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(20));
+        shell.sleep(keypads.iter().map(Keypad::fd), now);
     }
+    app.shutdown();
     let _ = Screen::Library; // the quit screen is the launcher's: nothing to draw
 }
