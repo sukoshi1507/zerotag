@@ -4,7 +4,12 @@ use std::{thread::sleep, time::Duration};
 use zerotag_core::audio::{play, start_music, stop_music, Sound};
 
 fn main() {
-    for (name, s, wait) in [("Blip", Sound::Blip, 400), ("Start", Sound::Start, 700), ("Error", Sound::Error, 800), ("Success", Sound::Success, 1300)] {
+    for (name, s, wait) in [
+        ("Blip", Sound::Blip, 400),
+        ("Start", Sound::Start, 700),
+        ("Error", Sound::Error, 800),
+        ("Success", Sound::Success, 1300),
+    ] {
         println!("{name}");
         play(s);
         sleep(Duration::from_millis(wait));

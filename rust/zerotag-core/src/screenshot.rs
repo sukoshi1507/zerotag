@@ -6,11 +6,8 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-pub fn screenshot_directory() -> PathBuf {
-    match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-        Some(home) => Path::new(&home).join("Pictures").join("Screenshots"),
-        None => PathBuf::from("/tmp/Screenshots"),
-    }
+pub fn screenshot_directory(home: &Path) -> PathBuf {
+    home.join("Pictures").join("Screenshots")
 }
 
 /// `zerotag_YYYYMMDD_HHMMSS_mmm.png`, local time.
@@ -39,8 +36,8 @@ pub fn save_into(dir: &Path, rgba: &[u8], width: u32, height: u32) -> Result<Pat
 }
 
 /// Same, in ~/Pictures/Screenshots.
-pub fn save(rgba: &[u8], width: u32, height: u32) -> Result<PathBuf, String> {
-    save_into(&screenshot_directory(), rgba, width, height)
+pub fn save(home: &Path, rgba: &[u8], width: u32, height: u32) -> Result<PathBuf, String> {
+    save_into(&screenshot_directory(home), rgba, width, height)
 }
 
 #[cfg(test)]

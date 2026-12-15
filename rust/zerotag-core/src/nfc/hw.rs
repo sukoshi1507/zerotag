@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Real hardware: spidev bus and the Cap power rail (GPIO26 + ext_5v_out LED).
 
-use super::chip::{Bus, Chip, Error};
+use super::chip::{Bus, Chip, Error, FailKind};
 use gpiocdev::line::Value;
 use gpiocdev::Request;
 use spidev::{SpiModeFlags, Spidev, SpidevOptions, SpidevTransfer};
@@ -53,6 +53,22 @@ impl Bus for SpiBus {
     }
 }
 
+fn perm_only(e: &io::Error) -> FailKind {
+    if e.kind() == io::ErrorKind::PermissionDenied {
+        FailKind::PermissionDenied
+    } else {
+        FailKind::Other
+    }
+}
+
+fn kind_of(e: &io::Error) -> FailKind {
+    match e.kind() {
+        io::ErrorKind::NotFound => FailKind::OverlayMissing,
+        io::ErrorKind::PermissionDenied => FailKind::PermissionDenied,
+        _ => FailKind::Other,
+    }
+}
+
 /// Powers the Cap; releases GPIO26 and switches the LED off when dropped.
 struct Power {
     led: String,
@@ -61,7 +77,8 @@ struct Power {
 
 impl Power {
     fn on(cfg: &CapConfig) -> Result<Self, Error> {
-        std::fs::write(&cfg.power_led, "1").map_err(|e| Error(format!("cannot write {}: {e}", cfg.power_led)))?;
+        std::fs::write(&cfg.power_led, "1")
+            .map_err(|e| Error::with_kind(format!("cannot write {}: {e}", cfg.power_led), perm_only(&e)))?;
         let line = Request::builder()
             .on_chip(&cfg.gpio_chip)
             .with_consumer("zerotag")
@@ -72,7 +89,11 @@ impl Power {
             Ok(l) => l,
             Err(e) => {
                 let _ = std::fs::write(&cfg.power_led, "0");
-                return Err(Error(format!("cannot request GPIO{}: {e}", cfg.power_gpio)));
+                // Opening the GPIO chip or requesting the line fails for lack of rights in practice.
+                return Err(Error::with_kind(
+                    format!("cannot request GPIO{}: {e}", cfg.power_gpio),
+                    FailKind::PermissionDenied,
+                ));
             }
         };
         // Give the Cap supply time to settle before the first SPI access.
@@ -91,7 +112,11 @@ impl Drop for Power {
 /// Powers the Cap, opens the SPI device and checks the IC identity register.
 pub fn open_cap(cfg: &CapConfig) -> Result<Chip<SpiBus>, Error> {
     let power = Power::on(cfg)?;
-    let bus = SpiBus::open(&cfg.spi_device, cfg.spi_speed_hz)
-        .map_err(|e| Error(format!("cannot open {}: {e} (is the spi0-spidev2-gpio22 overlay loaded?)", cfg.spi_device)))?;
+    let bus = SpiBus::open(&cfg.spi_device, cfg.spi_speed_hz).map_err(|e| {
+        Error::with_kind(
+            format!("cannot open {}: {e} (is the spi0-spidev2-gpio22 overlay loaded?)", cfg.spi_device),
+            kind_of(&e),
+        )
+    })?;
     Chip::open(bus, Some(Box::new(power)))
 }

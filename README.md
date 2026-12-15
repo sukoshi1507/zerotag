@@ -94,7 +94,7 @@ ZeroTag is written in Rust (`rust/`) and targets the CardputerZero (Debian 13, a
 framebuffer and needs the Noto Sans CJK fonts of the device (`fonts-noto-cjk`). The binary is statically linked.
 
 ```shell
-cd rust && cargo test                      # 100+ tests, no hardware needed (they use a fake chip)
+cd rust && cargo test                      # 120+ tests, no hardware needed (they use a fake chip)
 packaging/build-rust-deb.sh                # cross-build + dist/ZeroTag_<version>_rev1_arm64.deb (no thumbnails)
 packaging/build-rust-deb.sh --with-images  # the same with the amiibo thumbnails (fetch them first, see below)
 ```
@@ -103,9 +103,13 @@ The cross build needs the `aarch64-unknown-linux-gnu` target and `aarch64-linux-
 The thumbnails are not in the repository: `python3 tools/fetch_amiibo_images.py` downloads them into
 `assets/amiibo/images/`; the app also reads `~/.zerotag/images/`.
 
-Test tools: `cargo build --release --examples` gives `st25r_probe`, `st25r_emulate`, `amiibo_gen`, `amiibo_verify`,
-`amiibo_rotate` (command-line hardware and image tools). `zerotag --png out.png --screen
-library|catalogue|settings|detail|help|manual|scan` renders a screen to a file without any display.
+Test tools: `cargo build --release --examples` builds the command-line hardware and image tools of `zerotag-core`
+(`st25r_probe`, `st25r_emulate`, `amiibo_gen`, `amiibo_verify`, `amiibo_rotate`, `audio_demo`, `bench_rotate`) and the
+renderers of `zerotag-ui` (`render_catalogue`, `render_screens`, `face_check`, `font_bench`). `zerotag --help` lists the
+options; `zerotag --png out.png --screen library|catalogue|settings|detail|capsetup|help|manual|scan` renders a screen
+to a file without any display.
+Before a push: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test`
+(the same three steps run in CI, `.github/workflows/ci.yml`; the code is formatted with `rust/rustfmt.toml`).
 The interface texts are in `tools/i18n_strings.tsv` (`python3 tools/gen_i18n_rs.py` regenerates the Rust table).
 
 ### The previous C++ version (`legacy/`)

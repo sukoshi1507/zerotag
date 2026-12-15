@@ -6,9 +6,7 @@
 use super::crypto::Keys;
 use super::db::{Database, Entry};
 use super::image::{generate, verify, TagImage, NTAG215_SIZE};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const MODEL_INFO: usize = 0x54; // pages 21-22: head (4 bytes) then tail (4 bytes), big endian
@@ -44,7 +42,8 @@ fn uid_text(i: &TagImage) -> String {
 }
 
 fn file_stem_for(entry: &Entry, image: &TagImage) -> String {
-    let mut stem: String = entry.name.bytes().map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' }).collect();
+    let mut stem: String =
+        entry.name.bytes().map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' }).collect();
     if stem.is_empty() {
         stem = entry.id.clone();
     }
@@ -58,23 +57,36 @@ pub fn read_image(path: impl AsRef<Path>) -> Result<TagImage, String> {
     data.try_into().map_err(|_| format!("{} is not a 540-byte image", path.display()))
 }
 
-/// Atomic (temporary file + rename), mode 0600. Used to keep what a console wrote during emulation.
+/// Atomic (unique temporary file, fsync, rename), mode 0600. Used to keep what a console wrote during emulation.
 pub fn write_image(path: impl AsRef<Path>, image: &TagImage) -> Result<(), String> {
     let path = path.as_ref();
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    let write = || -> std::io::Result<()> {
-        let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-        f.write_all(image)?;
-        f.flush()?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-    };
-    if write().is_err() {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("cannot write {}", tmp.display()));
+    crate::fsutil::write_atomic(path, image, 0o600).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Saves `image` in `dir` as `<stem>.bin`, or `<stem>_2.bin`, `_3`… when the name is taken. Never replaces a file.
+pub fn store_new_backup(dir: &Path, stem: &str, image: &TagImage) -> Result<PathBuf, String> {
+    let _ = fs::create_dir_all(dir);
+    for n in 1..1000u32 {
+        let name = if n == 1 { format!("{stem}.bin") } else { format!("{stem}_{n}.bin") };
+        let path = dir.join(name);
+        match crate::fsutil::write_new(&path, image, 0o600) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot write {}: {e}", path.display())),
+        }
     }
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("cannot replace {}: {e}", path.display())
+    Err(format!("too many backups named {stem} in {}", dir.display()))
+}
+
+/// Like `write_image` but never replaces an existing file.
+pub fn write_image_new(path: impl AsRef<Path>, image: &TagImage) -> Result<(), String> {
+    let path = path.as_ref();
+    crate::fsutil::write_new(path, image, 0o600).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} already exists", path.display())
+        } else {
+            format!("cannot write {}: {e}", path.display())
+        }
     })
 }
 
@@ -153,10 +165,7 @@ impl Library {
         let image = generate(keys, entry.head, entry.tail).map_err(|e| e.to_string())?;
         let _ = fs::create_dir_all(&self.dir);
         let path = self.dir.join(format!("{}.bin", file_stem_for(entry, &image)));
-        if path.exists() {
-            return Err(format!("{} already exists", path.display()));
-        }
-        write_image(&path, &image)?;
+        write_image_new(&path, &image)?;
         self.items.push(Item {
             path: path.clone(),
             head: entry.head,
@@ -173,6 +182,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn fake_keys() -> Keys {
         let mut b = [0u8; 160];
@@ -194,6 +204,20 @@ mod tests {
               {"id":"0000000002380602","name":"8-Bit Mario","character":"Mario","gameSeries":"Super Mario","amiiboSeries":"8-bit Mario","type":"Figure"}]}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn new_backups_never_replace_and_get_a_suffix() {
+        let d = tempfile::tempdir().unwrap();
+        let img = [5u8; NTAG215_SIZE];
+        let a = store_new_backup(d.path(), "Zelda", &img).unwrap();
+        let b = store_new_backup(d.path(), "Zelda", &[6u8; NTAG215_SIZE]).unwrap();
+        assert_eq!(a.file_name().unwrap(), "Zelda.bin");
+        assert_eq!(b.file_name().unwrap(), "Zelda_2.bin");
+        assert_eq!(fs::read(&a).unwrap(), img);
+        // `create` refuses an existing file instead of replacing it.
+        assert!(write_image_new(&a, &[9u8; NTAG215_SIZE]).unwrap_err().contains("already exists"));
+        assert_eq!(fs::read(&a).unwrap(), img);
     }
 
     #[test]

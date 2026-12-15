@@ -10,10 +10,10 @@
 mod chip;
 mod emulation;
 mod hw;
-mod session;
 pub mod regs;
+mod session;
 
-pub use chip::{Bus, Chip, Error, Tag};
+pub use chip::{Bus, Chip, Error, FailKind, Tag};
 pub use emulation::{handle_type2, EmulationOptions, EmulationStats, Reply};
-pub use session::{EmulationSession, LogFn, RotateUid, SessionResult};
 pub use hw::{open_cap, CapConfig, SpiBus};
+pub use session::{EmulationSession, LogFn, RotateUid, SessionResult};

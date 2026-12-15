@@ -31,7 +31,9 @@ fn main() {
                 let uid: Vec<String> = tag.uid.iter().map(|b| format!("{b:02X}")).collect();
                 println!("TAG: ATQA=0x{:04X} SAK=0x{:02X} UID({})={}", tag.atqa, tag.sak, tag.uid.len(), uid.join(":"));
                 match chip.type2_get_version() {
-                    Some(v) => println!("GET_VERSION: {}", v.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")),
+                    Some(v) => {
+                        println!("GET_VERSION: {}", v.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "))
+                    }
                     None => println!("GET_VERSION: no answer (not an NTAG?)"),
                 }
                 for first in [0u8, 3] {

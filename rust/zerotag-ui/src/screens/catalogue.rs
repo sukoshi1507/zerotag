@@ -45,7 +45,7 @@ pub fn render(p: &mut Painter, v: &CatalogueView) {
         subtitle += &format!("  {chip}");
     }
     p.bar(t(Str::CatalogueTitle), &subtitle, v.battery);
-    p.search_field(v.query, t(Str::SearchPlaceholder), true, LIST_W - 20);
+    p.search_field(v.query, t(Str::SearchPlaceholder), !v.query.is_empty(), LIST_W - 20);
     p.rect(LIST_W, CONTENT_TOP + 2, 2, FOOT_TOP - CONTENT_TOP - 2, BORDER);
 
     if v.rows.is_empty() {

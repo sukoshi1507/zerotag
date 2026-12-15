@@ -1,5 +1,11 @@
 # ZeroTag – working notes (formerly pixljszero; the local directory was renamed to `zerotag` on 2026-11-19, matching the git remote)
 
+## Status 2026-12-15
+- 1.0.5 = code-review release (REVIEW.md, all points treated). New: `rust/rustfmt.toml` (code is rustfmt-formatted: run `cargo fmt --all`),
+  `.github/workflows/ci.yml` (fmt, clippy -D warnings, tests, `packaging/check-version.sh`, generated i18n table up to date),
+  `zerotag-core::fsutil` (atomic writes), typed start errors (`nfc::FailKind`, `UpdateError`). Before pushing: fmt + clippy -D warnings + test.
+  `build-rust-deb.sh` now uses `--locked` and needs Cargo.toml == app-builder.json == top CHANGELOG entry.
+
 ## Workspace `zerostack/` (since 2026-11-27)
 - `~/Documents/githubsuko/zerostack/` groups the CardputerZero projects, each one an independent git repo (own remote, no merged history):
   `zerotag` (this one), `zerocart` (Rust, Cargo workspace `crates/`), `zerotier` (Rust, same layout, ex gbxflash), `zerostack-logos`

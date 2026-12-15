@@ -76,16 +76,18 @@ pub fn render(p: &mut Painter, v: &HelpView) {
     p.frame();
     p.bar("ZEROTAG", t(Str::HelpTitle), v.battery);
     let mut y = CONTENT_TOP + 6;
-    for (key, label) in lines(v.lang, v.context) {
+    let lines = lines(v.lang, v.context);
+    // Eight lines (the library) need a tighter step to stay above the footer.
+    let step = if lines.len() > 7 { 15 } else { 17 };
+    for (key, label) in lines {
         if !key.is_empty() {
             let kw = p.fonts.width(&key, 9, false) + 8;
             p.canvas.bordered(12, y, kw, 13, SURFACE, 2, CREAM);
             p.text_centered(&key, 9, false, TEXT, 14, y + 2, kw - 4, 9);
         }
         p.text(&label, 10, false, if key.is_empty() { DIM } else { TEXT }, 78, y, Some(SCREEN_W - 78 - 12));
-        y += 17;
+        y += step;
     }
-    // The footer is drawn last: the eighth line of the library help runs under it, as in the original.
     p.footer(&[(t(Str::KeyEsc), t(Str::HintBack))], v.banner);
 }
 
@@ -110,7 +112,10 @@ mod tests {
                 assert!(l.iter().all(|(_, text)| !text.is_empty()));
             }
         }
-        assert_eq!(lines(Lang::En, HelpContext::Detail)[0], ("ENTER".into(), "Emulate: Cap against the console".into()));
+        assert_eq!(
+            lines(Lang::En, HelpContext::Detail)[0],
+            ("ENTER".into(), "Emulate: Cap against the console".into())
+        );
         assert!(lines(Lang::Fr, HelpContext::Emulating)[1].0.is_empty()); // a plain note has no key cap
     }
 }

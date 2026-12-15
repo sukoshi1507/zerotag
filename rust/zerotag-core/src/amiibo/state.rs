@@ -3,9 +3,8 @@
 //! Backups are named by their file name (not their path), so the state survives a move of the library
 //! folder. The .bin files are never touched.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 pub const RECENT_MAX: usize = 10;
@@ -101,20 +100,8 @@ impl LibraryState {
         for n in self.recent.iter().filter(|n| valid_name(n)) {
             content += &format!("recent={n}\n");
         }
-        let tmp = format!("{}.tmp", path.display());
-        let write = || -> std::io::Result<()> {
-            let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-            f.write_all(content.as_bytes())?;
-            f.sync_all()
-        };
-        if write().is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("write failed for {tmp}"));
-        }
-        fs::rename(&tmp, path).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("could not replace {}: {e}", path.display())
-        })
+        crate::fsutil::write_atomic(path, content.as_bytes(), 0o600)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))
     }
 }
 

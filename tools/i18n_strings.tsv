@@ -188,3 +188,8 @@ UpdateUpToDate	Catalogue à jour	Catalogue is up to date	カタログは最新�
 UpdateFailed	Échec : %s	Failed: %s	失敗: %s	失败：%s
 BadgeNew	NOUV.	NEW	新着	新品
 BadgeSoon	BIENT.	SOON	近日	即将
+UpdateCurlMissing	curl n'est pas installé (sudo apt install curl)	curl is not installed (sudo apt install curl)	curlがインストールされていません (sudo apt install curl)	未安装curl（sudo apt install curl）
+UpdateTimeout	Délai dépassé	Timed out	タイムアウト	超时
+UpdateBadAnswer	Réponse inattendue du serveur	Unexpected answer from the server	サーバーから予期しない応答	服务器返回了意外的内容
+CapSudoMissing	sudo est introuvable	sudo not found	sudoが見つかりません	找不到sudo
+UnknownId	Inconnu %s	Unknown %s	不明 %s	未知 %s

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.5 (2026-12-15)
+
+Robustness and maintenance release from a code review; no change to how the app looks or is used.
+
+- Settings and backups are written safely: a temporary file with a unique name, `fsync`, then a rename. A power cut can
+  no longer leave a truncated `zerotag.conf`, and an unreadable config file is no longer rewritten from scratch.
+  Creating a blank amiibo or scanning a figure never replaces an existing file.
+- A crash of the emulation thread no longer takes the app down: the app shows an error and keeps the last image the
+  reader saw. What the reader wrote is saved even when the session also ended with an error.
+- The advice shown under a failed start of the Cap (overlay not loaded / not allowed / other) now comes from the system
+  error itself instead of words found in its text: a permission problem on `/dev/spidev0.2` is no longer reported as a
+  missing overlay.
+- Messages that mixed languages are translated: "curl is not installed", "timed out", "unexpected answer", "sudo not
+  found" and the name of an unknown figure (the system's own detail text stays in English).
+- The online update validates the downloaded list with the JSON parser instead of looking for words in it.
+- The key file is read with a size limit and refused when it is not exactly 160 bytes.
+- The Cap password helper no longer waits without a limit for a `sudo` that closed its output but did not exit.
+- Search folds `ß`, `æ`, `œ`, `þ` and `ø` correctly ("Straße" finds "strasse").
+- No more `/tmp` fallback when `HOME` is missing: the account's home is used, or the app says why it cannot start.
+- The library help (8 lines) fits above the footer; the catalogue search field is highlighted only while a query is typed.
+- `zerotag --help` lists the options. The NTAG dump of the probe tool covers all 135 pages.
+- Development: CI on every push (format, clippy `-D warnings`, 125 tests, version and generated-table checks), the code
+  is formatted with `rust/rustfmt.toml`, `build-rust-deb.sh` builds with `--locked` and refuses a version that differs
+  between `Cargo.toml`, `app-builder.json` and this file.
+
 ## 1.0.4 (2026-12-03)
 
 - Fixes closing the app while the help was shown over a running emulation: what the reader had written on the tag was

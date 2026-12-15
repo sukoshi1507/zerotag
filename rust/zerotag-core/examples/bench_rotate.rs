@@ -18,6 +18,9 @@ fn main() {
         let rot = t.elapsed();
         let t = Instant::now();
         let g = generate(&keys, 0x01010000, 0x000e0002).is_ok();
-        println!("round {round}: verify {v:?} (ok={ok}), rotate_uid {rot:?} (ok={r}), generate {:?} (ok={g})", t.elapsed());
+        println!(
+            "round {round}: verify {v:?} (ok={ok}), rotate_uid {rot:?} (ok={r}), generate {:?} (ok={g})",
+            t.elapsed()
+        );
     }
 }

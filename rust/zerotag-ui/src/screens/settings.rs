@@ -14,6 +14,9 @@ pub enum Status {
     Error,
 }
 
+/// Rows shown at once; the app scrolls by this.
+pub const VISIBLE_ROWS: usize = 4;
+
 #[derive(Debug, Clone, Default)]
 pub struct SettingsRow {
     pub title: String,
@@ -21,12 +24,6 @@ pub struct SettingsRow {
     /// Right side: "< Français >", "< ON >"...
     pub value: String,
     pub status: Option<Status>,
-}
-
-impl Default for Status {
-    fn default() -> Self {
-        Status::Ok
-    }
 }
 
 pub struct SettingsView<'a> {
@@ -48,7 +45,7 @@ pub fn render(p: &mut Painter, v: &SettingsView) {
     p.canvas.fill_rect(0, 0, SCREEN_W, SCREEN_H, BACKGROUND);
     p.frame();
     p.bar("ZEROTAG", t(Str::SetupTitle), v.battery);
-    for slot in 0..4usize {
+    for slot in 0..VISIBLE_ROWS {
         let i = v.top + slot;
         let Some(row) = v.rows.get(i) else { break };
         let y = CONTENT_TOP + 3 + slot as i32 * ROW_H30;
@@ -75,7 +72,11 @@ pub fn render(p: &mut Painter, v: &SettingsView) {
     }
     p.edge_bar(v.rows.len(), v.top as i32, ROW_H30);
     p.footer(
-        &[(t(Str::KeyUpDown), t(Str::HintChoose)), (t(Str::KeyEnter), t(Str::HintChange)), (t(Str::KeyEsc), t(Str::HintBack))],
+        &[
+            (t(Str::KeyUpDown), t(Str::HintChoose)),
+            (t(Str::KeyEnter), t(Str::HintChange)),
+            (t(Str::KeyEsc), t(Str::HintBack)),
+        ],
         v.banner,
     );
 }

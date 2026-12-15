@@ -73,19 +73,23 @@ pub struct EmulationStats {
 }
 
 type Image = [u8; 540];
+type LogCallback<'a> = Box<dyn FnMut(&str) + 'a>;
+type StopCallback<'a> = Box<dyn Fn() -> bool + 'a>;
+type RotateCallback<'a> = Box<dyn FnMut(&mut Image) -> bool + 'a>;
+type ChangeCallback<'a> = Box<dyn FnMut(&Image) + 'a>;
 
 #[derive(Default)]
 pub struct EmulationOptions<'a> {
-    pub log: Option<Box<dyn FnMut(&str) + 'a>>,
+    pub log: Option<LogCallback<'a>>,
     /// Polled; true ends the emulation.
-    pub stop: Option<Box<dyn Fn() -> bool + 'a>>,
+    pub stop: Option<StopCallback<'a>>,
     pub stats: Option<Arc<EmulationStats>>,
     /// Called (on the emulation thread) when a read session has ended, i.e. the reader field dropped after at
     /// least one answered read. It may rewrite the image in place (new UID, re-signed) and returns true on
     /// success; the chip is then reprogrammed with the new UID.
-    pub rotate_uid: Option<Box<dyn FnMut(&mut Image) -> bool + 'a>>,
+    pub rotate_uid: Option<RotateCallback<'a>>,
     /// Called each time the image changed: a WRITE or a UID rotation.
-    pub on_change: Option<Box<dyn FnMut(&Image) + 'a>>,
+    pub on_change: Option<ChangeCallback<'a>>,
 }
 
 fn hex(d: &[u8]) -> String {
@@ -158,7 +162,7 @@ struct Emulation<'c, 'o, B: Bus> {
 }
 
 fn fail(step: &str) -> Error {
-    Error(format!("emulation setup failed at: {step}"))
+    Error::new(format!("emulation setup failed at: {step}"))
 }
 
 impl<B: Bus> Emulation<'_, '_, B> {
@@ -214,7 +218,7 @@ impl<B: Bus> Emulation<'_, '_, B> {
     fn transmit_bits(&mut self, frame: &[u8], bits: usize, with_crc: bool) {
         let ok = (|| -> io::Result<()> {
             self.chip.direct_command(CMD_CLEAR_FIFO)?;
-            self.chip.write_fifo(&frame[..(bits + 7) / 8])?;
+            self.chip.write_fifo(&frame[..bits.div_ceil(8)])?;
             self.chip.write_regs(REG_NUMBER_OF_TRANSMITTED_BYTES1, &(bits as u16).to_be_bytes(), false)?;
             self.chip.direct_command(if with_crc { CMD_TRANSMIT_WITH_CRC } else { CMD_TRANSMIT_WITHOUT_CRC })
         })();
@@ -523,6 +527,7 @@ impl<B: Bus> Emulation<'_, '_, B> {
         if self.chip.fifo_size().unwrap_or(0) > 0 {
             n = self.chip.read_fifo(&mut rx).unwrap_or(0);
         }
+        // Less than the 2 CRC_A bytes (or a receive error): nothing to answer, drop the frame.
         if err != 0 || n <= 2 {
             self.log(&format!("  rx error irq={} len={}", err >> 8, n));
             self.cmd(CMD_CLEAR_FIFO);
@@ -572,7 +577,12 @@ impl<B: Bus> Emulation<'_, '_, B> {
 impl<B: Bus> Chip<B> {
     /// Emulates the NTAG215 in `image` for `seconds` (0: until `options.stop` returns true). Writes from the reader
     /// modify the image in place; what happens is reported through `options`.
-    pub fn emulate_ntag215(&mut self, image: &mut Image, seconds: u64, options: EmulationOptions<'_>) -> Result<(), Error> {
+    pub fn emulate_ntag215(
+        &mut self,
+        image: &mut Image,
+        seconds: u64,
+        options: EmulationOptions<'_>,
+    ) -> Result<(), Error> {
         // Reader-mode init brings the chip into a known state (oscillator, regulators, receiver); the emulation
         // then reconfigures it as a passive target.
         self.init_nfc_a()?;
@@ -595,7 +605,7 @@ impl<B: Bus> Chip<B> {
             return Err(fail("passive target memory"));
         }
         emu.write(REG_MODE_DEFINITION, MODE_BITRATE_DETECTION); // target, NFC-A, bit rate detection
-        // Automatic answers for NFC-A only.
+                                                                // Automatic answers for NFC-A only.
         emu.modify(REG_NFCIP1_PASSIVE_TARGET, 0x0B, 0x0C);
         emu.modify(REG_TIMER_EMV_CONTROL, 0xE0, 0x08); // MRT step 512/fc
         emu.write(REG_MASK_RECEIVER_TIMER, 4); // ~100 us

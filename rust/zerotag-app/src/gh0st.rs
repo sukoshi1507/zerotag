@@ -136,7 +136,8 @@ pub fn wait(fds: &[RawFd], timeout: Duration) {
     if quit_requested() {
         return;
     }
-    let mut set: Vec<libc::pollfd> = fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+    let mut set: Vec<libc::pollfd> =
+        fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
     // SAFETY: the array is valid for its length.
     let n = unsafe { libc::poll(set.as_mut_ptr(), set.len() as libc::nfds_t, timeout.as_millis() as libc::c_int) };
     // A device that went away is always "ready": do not spin on it.
@@ -163,7 +164,13 @@ impl Shell {
     }
 
     /// Follows the shell: on a pause the keyboard is closed, on a resume it is opened again and the next frame is due.
-    pub fn follow<K, R: Default>(&mut self, now: Instant, keypads: &mut Vec<K>, router: &mut R, discover: fn() -> Vec<K>) -> Option<Change> {
+    pub fn follow<K, R: Default>(
+        &mut self,
+        now: Instant,
+        keypads: &mut Vec<K>,
+        router: &mut R,
+        discover: fn() -> Vec<K>,
+    ) -> Option<Change> {
         let change = self.link.poll()?;
         match change {
             Change::Pause => {
@@ -222,7 +229,7 @@ fn geometry(path: &str) -> Option<(usize, usize, usize, usize)> {
     let file = std::fs::File::open(path).ok()?;
     let ask = |request: u32| {
         let mut info = [0u64; 32]; // larger than both structures, and aligned for them
-        // SAFETY: the driver writes at most the size of the structure it was asked for (160 and 80 bytes).
+                                   // SAFETY: the driver writes at most the size of the structure it was asked for (160 and 80 bytes).
         let ok = unsafe { libc::ioctl(file.as_raw_fd(), request as _, info.as_mut_ptr()) } == 0;
         ok.then(|| info.iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<u8>>())
     };
@@ -286,7 +293,8 @@ mod tests {
     fn behind_nothing_is_drawn_and_the_keyboard_is_closed_until_resume() {
         let (app, sh) = pair();
         let now = Instant::now();
-        let mut shell_side = Shell { link: Link::on(Some(app)), pace: Pace::new(now), behind: false, redraw: false, linked: true };
+        let mut shell_side =
+            Shell { link: Link::on(Some(app)), pace: Pace::new(now), behind: false, redraw: false, linked: true };
         let (mut keys, mut router) = (vec![1, 2], 7u8);
         shell(sh, "pause");
         assert_eq!(shell_side.follow(now, &mut keys, &mut router, || vec![3]), Some(Change::Pause));

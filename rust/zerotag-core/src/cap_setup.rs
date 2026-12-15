@@ -18,6 +18,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 pub enum Status {
     Ok,
     PasswordRefused,
+    /// `sudo` is not installed.
+    SudoMissing,
     Failed,
 }
 
@@ -35,7 +37,8 @@ pub fn spi_available() -> bool {
 
 /// True when this process can never gain privileges (`NoNewPrivs`), as in the Gh0st OS app sandbox: sudo then fails.
 pub fn no_new_privs() -> bool {
-    std::fs::read_to_string("/proc/self/status").is_ok_and(|s| s.lines().any(|l| l.strip_prefix("NoNewPrivs:").is_some_and(|v| v.trim() == "1")))
+    std::fs::read_to_string("/proc/self/status")
+        .is_ok_and(|s| s.lines().any(|l| l.strip_prefix("NoNewPrivs:").is_some_and(|v| v.trim() == "1")))
 }
 
 fn last_line(text: &str) -> String {
@@ -79,7 +82,10 @@ fn run_helper(mut cmd: Command, password: &mut String) -> CapSetupResult {
         Ok(c) => c,
         Err(e) => {
             password.zeroize();
-            return failed(if e.kind() == std::io::ErrorKind::NotFound { "sudo not found".into() } else { e.to_string() });
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return CapSetupResult { status: Status::SudoMissing, message: "sudo not found".into() };
+            }
+            return failed(e.to_string());
         }
     };
 
@@ -125,12 +131,24 @@ fn run_helper(mut cmd: Command, password: &mut String) -> CapSetupResult {
         let _ = child.wait();
         return failed("timeout");
     }
-    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    // The output is closed: the child should be gone too, but never wait for it without a limit.
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return failed("timeout");
+            }
+        }
+    };
     let output = String::from_utf8_lossy(&output).into_owned();
     if code == 0 {
         return CapSetupResult { status: Status::Ok, message: last_line(&output) };
     }
-    // sudo prints these when the password is wrong or one is needed but cannot be given.
+    // sudo prints these (C locale, forced above; checked with sudo 1.9) when the password is wrong or one is needed
+    // but cannot be given. sudo has no distinct exit code for it, so the text is the only signal: keep the list here.
     const REFUSED: [&str; 6] = [
         "incorrect password",
         "Sorry",
@@ -139,8 +157,11 @@ fn run_helper(mut cmd: Command, password: &mut String) -> CapSetupResult {
         "is not in the sudoers",
         "may not run sudo",
     ];
+    if code == 127 {
+        return CapSetupResult { status: Status::SudoMissing, message: "sudo not found".into() };
+    }
     let status = if REFUSED.iter().any(|p| output.contains(p)) { Status::PasswordRefused } else { Status::Failed };
-    CapSetupResult { status, message: if code == 127 { "sudo not found".into() } else { last_line(&output) } }
+    CapSetupResult { status, message: last_line(&output) }
 }
 
 #[cfg(test)]
@@ -156,6 +177,12 @@ mod tests {
 
     const FAKE_SUDO: &str = r#"read p; if [ "$p" = "secret" ]; then echo "overlay loaded"; echo "/dev/spidev0.2 is ready."; \
         else echo "Sorry, try again." >&2; exit 1; fi"#;
+
+    #[test]
+    fn child_closing_its_output_before_exiting_is_waited_for() {
+        let r = run_helper(fake("exec 1>&- 2>&-; sleep 0.3; exit 3"), &mut String::from("x"));
+        assert_eq!(r.status, Status::Failed);
+    }
 
     #[test]
     fn right_password_runs_the_helper_and_wipes_the_password() {

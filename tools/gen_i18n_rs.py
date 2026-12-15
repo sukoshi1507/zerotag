@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Generates rust/zerotag-ui/src/i18n_strings.rs from tools/i18n_strings.tsv (French, English, Japanese, Simplified Chinese)."""
 import pathlib
+import re
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -13,8 +14,10 @@ for n, line in enumerate((root / "tools/i18n_strings.tsv").read_text(encoding="u
     if len(fields) != 5 or not all(fields[1:]):
         sys.exit(f"tools/i18n_strings.tsv:{n}: expected a name and four non-empty translations")
     name, texts = fields[0], fields[1:]
-    if len({t.count("%") for t in texts}) != 1:
-        sys.exit(f"placeholders differ in {name}: {texts}")
+    # The ordered list of placeholders must be the same in every language (a stray "%" or a changed type fails).
+    tokens = {tuple(re.findall(r"%(?:zu|s|d|u|%)", t)) for t in texts}
+    if len(tokens) != 1 or any(t.replace("%%", "").count("%") != len(next(iter(tokens))) - next(iter(tokens)).count("%%") for t in texts):
+        sys.exit(f"placeholders differ or are malformed in {name}: {texts}")
     items.append((name, texts))
 if len({n for n, _ in items}) != len(items):
     sys.exit("duplicate string name")
@@ -29,7 +32,7 @@ out = ["// SPDX-License-Identifier: MIT",
 out += [f"    {n}," for n, _ in items]
 out += ["}", "", f"pub const COUNT: usize = {len(items)};", "",
         "/// Indexed by `Str as usize`: [French, English, Japanese, Simplified Chinese].",
-        "pub static TABLE: [[&str; 4]; COUNT] = ["]
+        "#[rustfmt::skip]", "pub static TABLE: [[&str; 4]; COUNT] = ["]
 out += [f"    [{', '.join(rs(x) for x in t)}]," for _, t in items]
 out += ["];", ""]
 (root / "rust/zerotag-ui/src/i18n_strings.rs").write_text("\n".join(out), encoding="utf-8")

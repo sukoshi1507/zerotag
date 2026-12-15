@@ -15,9 +15,11 @@ pub struct Sprite {
     pub rgba: Vec<u8>,
 }
 
+type SpriteCache = HashMap<(String, i32), Option<Rc<Sprite>>>;
+
 pub struct Thumbnails {
     dirs: Vec<PathBuf>,
-    cache: RefCell<HashMap<(String, i32), Option<Rc<Sprite>>>>,
+    cache: RefCell<SpriteCache>,
 }
 
 impl Thumbnails {
@@ -32,7 +34,11 @@ impl Thumbnails {
         if let Some(hit) = self.cache.borrow().get(&key) {
             return hit.clone();
         }
-        let sprite = self.dirs.iter().find_map(|d| decode(&d.join(format!("{id}.png")))).map(|src| Rc::new(scale_to_height(&src, height)));
+        let sprite = self
+            .dirs
+            .iter()
+            .find_map(|d| decode(&d.join(format!("{id}.png"))))
+            .map(|src| Rc::new(scale_to_height(&src, height)));
         self.cache.borrow_mut().insert(key, sprite.clone());
         sprite
     }
@@ -49,8 +55,10 @@ fn decode(path: &std::path::Path) -> Option<Sprite> {
     let data = &buf[..info.buffer_size()];
     let rgba: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => data.to_vec(),
-        png::ColorType::Rgb => data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => data.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => {
+            data.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect()
+        }
         png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return None, // EXPAND already turned palettes into RGB(A)
     };
@@ -79,10 +87,10 @@ pub fn scale_to_height(src: &Sprite, height: i32) -> Sprite {
                 }
             }
             let o = &mut out[(ty * tw + tx) * 4..][..4];
-            if a > 0 {
-                o[0] = (r / a) as u8;
-                o[1] = (g / a) as u8;
-                o[2] = (b / a) as u8;
+            if let (Some(r), Some(g), Some(b)) = (r.checked_div(a), g.checked_div(a), b.checked_div(a)) {
+                o[0] = r as u8;
+                o[1] = g as u8;
+                o[2] = b as u8;
             }
             o[3] = (a / n.max(1)) as u8;
         }

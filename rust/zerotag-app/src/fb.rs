@@ -15,11 +15,19 @@ pub struct Framebuffer {
     previous: std::cell::RefCell<Vec<u8>>,
 }
 
+/// Every row of a frame as one run (none for an empty frame or a zero row size).
+fn all_rows(len: usize, row_bytes: usize) -> Vec<(usize, usize)> {
+    match len.checked_div(row_bytes) {
+        Some(rows) if rows > 0 => vec![(0, rows - 1)],
+        _ => Vec::new(),
+    }
+}
+
 /// Inclusive ranges of rows (of `row_bytes` bytes) that differ between two frames of the same size.
 pub fn changed_row_runs(previous: &[u8], current: &[u8], row_bytes: usize) -> Vec<(usize, usize)> {
     let mut runs: Vec<(usize, usize)> = Vec::new();
     if previous.len() != current.len() || row_bytes == 0 {
-        return vec![(0, current.len() / row_bytes.max(1) - 1)];
+        return all_rows(current.len(), row_bytes);
     }
     for (y, (a, b)) in previous.chunks(row_bytes).zip(current.chunks(row_bytes)).enumerate() {
         if a != b {
@@ -48,7 +56,9 @@ fn find(w: usize, h: usize) -> Option<(String, usize)> {
 
 impl Framebuffer {
     pub fn open(w: usize, h: usize) -> Result<Self, String> {
-        let (path, stride) = crate::gh0st::screen(w, h).or_else(|| find(w, h)).ok_or_else(|| format!("no {w}x{h} 16 bpp framebuffer found"))?;
+        let (path, stride) = crate::gh0st::screen(w, h)
+            .or_else(|| find(w, h))
+            .ok_or_else(|| format!("no {w}x{h} 16 bpp framebuffer found"))?;
         let file = OpenOptions::new().write(true).open(&path).map_err(|e| format!("cannot open {path}: {e}"))?;
         Ok(Self { file, stride, width: w, previous: std::cell::RefCell::new(Vec::new()) })
     }
@@ -63,11 +73,8 @@ impl Framebuffer {
         let data = canvas.to_rgb565();
         let row = self.width * 2;
         let mut previous = self.previous.borrow_mut();
-        let runs = if previous.is_empty() {
-            vec![(0, data.len() / row - 1)]
-        } else {
-            changed_row_runs(&previous, &data, row)
-        };
+        let runs =
+            if previous.is_empty() { all_rows(data.len(), row) } else { changed_row_runs(&previous, &data, row) };
         for (y0, y1) in runs {
             let rows = &data[y0 * row..(y1 + 1) * row];
             if self.stride == row {
@@ -97,5 +104,10 @@ mod tests {
         b[4 * 7 + 3] = 1; // row 7
         assert_eq!(changed_row_runs(&a, &b, 4), [(2, 3), (7, 7)]);
         assert_eq!(changed_row_runs(&a, &[0u8; 8], 4), [(0, 1)]); // size mismatch: everything
+                                                                  // Degenerate frames must not underflow.
+        assert!(changed_row_runs(&a, &[], 4).is_empty());
+        assert!(changed_row_runs(&[], &[], 4).is_empty());
+        assert!(changed_row_runs(&a, &a, 0).is_empty());
+        assert!(changed_row_runs(&[0; 3], &[1; 2], 4).is_empty(), "shorter than a row");
     }
 }

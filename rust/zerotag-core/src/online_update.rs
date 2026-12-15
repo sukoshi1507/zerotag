@@ -24,22 +24,49 @@ fn last_line(path: &Path) -> String {
     last.chars().take(80).collect()
 }
 
-fn looks_like_amiibo_list(text: &str) -> bool {
-    text.trim_start().starts_with('{') && text.contains("\"amiibo\"") && text.contains("\"head\"")
+/// Why a download failed; the UI picks the sentence, `Failed` carries curl's own (English) last line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateError {
+    CurlMissing,
+    Cancelled,
+    Timeout,
+    /// The server answered with something that is not the amiibo list.
+    BadAnswer,
+    Failed(String),
+}
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CurlMissing => f.write_str("curl is not installed (sudo apt install curl)"),
+            Self::Cancelled => f.write_str("cancelled"),
+            Self::Timeout => f.write_str("timeout"),
+            Self::BadAnswer => f.write_str("unexpected answer from the server"),
+            Self::Failed(m) => f.write_str(m),
+        }
+    }
+}
+
+/// A JSON object with an "amiibo" array whose items are objects (parsed for real, not guessed from substrings).
+fn looks_like_amiibo_list(file: &Path) -> bool {
+    let Ok(f) = fs::File::open(file) else { return false };
+    let Ok(v) = serde_json::from_reader::<_, serde_json::Value>(std::io::BufReader::new(f)) else { return false };
+    v.get("amiibo").and_then(|a| a.as_array()).is_some_and(|a| !a.is_empty() && a.iter().all(|e| e.is_object()))
 }
 
 /// Downloads the amiibo list to `dest` with curl (no shell involved; HTTPS only, 60 s limit). The file is written
 /// to `dest.part`, checked to be a JSON object containing an "amiibo" array and renamed over `dest` only then,
 /// so a failed download never damages the previous copy. `cancel` is polled while waiting.
-pub fn download_amiibo_list(dest: impl AsRef<Path>, cancel: &AtomicBool) -> Result<(), String> {
+pub fn download_amiibo_list(dest: impl AsRef<Path>, cancel: &AtomicBool) -> Result<(), UpdateError> {
     download(Command::new("curl"), URL, dest.as_ref(), cancel)
 }
 
-fn download(mut curl: Command, url: &str, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
+fn download(mut curl: Command, url: &str, dest: &Path, cancel: &AtomicBool) -> Result<(), UpdateError> {
     let part = with_suffix(dest, ".part");
     let errfile = with_suffix(dest, ".err");
     let _ = fs::remove_file(&part);
-    let err = fs::File::create(&errfile).map_err(|e| format!("cannot create {}: {e}", errfile.display()))?;
+    let err = fs::File::create(&errfile)
+        .map_err(|e| UpdateError::Failed(format!("cannot create {}: {e}", errfile.display())))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -67,9 +94,9 @@ fn download(mut curl: Command, url: &str, dest: &Path, cancel: &AtomicBool) -> R
         Err(e) => {
             cleanup(true);
             return Err(if e.kind() == ErrorKind::NotFound {
-                "curl is not installed (sudo apt install curl)".into()
+                UpdateError::CurlMissing
             } else {
-                format!("cannot run curl: {e}")
+                UpdateError::Failed(format!("cannot run curl: {e}"))
             });
         }
     };
@@ -81,7 +108,7 @@ fn download(mut curl: Command, url: &str, dest: &Path, cancel: &AtomicBool) -> R
             Ok(None) => {}
             Err(e) => {
                 cleanup(true);
-                return Err(format!("waitpid: {e}"));
+                return Err(UpdateError::Failed(format!("waitpid: {e}")));
             }
         }
         let late = start.elapsed() > Duration::from_secs(TIMEOUT_SECONDS + 10);
@@ -89,18 +116,18 @@ fn download(mut curl: Command, url: &str, dest: &Path, cancel: &AtomicBool) -> R
             let _ = child.kill();
             let _ = child.wait();
             cleanup(true);
-            return Err(if cancel.load(Relaxed) { "cancelled" } else { "timeout" }.into());
+            return Err(if cancel.load(Relaxed) { UpdateError::Cancelled } else { UpdateError::Timeout });
         }
         std::thread::sleep(Duration::from_millis(100));
     };
 
     let result = if !status.success() {
         let why = last_line(&errfile);
-        Err(if why.is_empty() { "download failed".into() } else { why })
-    } else if !looks_like_amiibo_list(&fs::read_to_string(&part).unwrap_or_default()) {
-        Err("unexpected answer from the server".into())
+        Err(UpdateError::Failed(if why.is_empty() { "download failed".into() } else { why }))
+    } else if !looks_like_amiibo_list(&part) {
+        Err(UpdateError::BadAnswer)
     } else {
-        fs::rename(&part, dest).map_err(|e| format!("rename: {e}"))
+        fs::rename(&part, dest).map_err(|e| UpdateError::Failed(format!("rename: {e}")))
     };
     cleanup(result.is_err());
     result
@@ -112,10 +139,18 @@ mod tests {
 
     #[test]
     fn answer_check() {
-        assert!(looks_like_amiibo_list("  {\"amiibo\":[{\"head\":\"0x01\"}]}"));
-        assert!(!looks_like_amiibo_list("<html>captive portal</html>"));
-        assert!(!looks_like_amiibo_list("{\"error\":1}"));
-        assert!(!looks_like_amiibo_list(""));
+        let d = tempfile::tempdir().unwrap();
+        let check = |text: &str| {
+            let p = d.path().join("a.json");
+            fs::write(&p, text).unwrap();
+            looks_like_amiibo_list(&p)
+        };
+        assert!(check("  {\"amiibo\":[{\"head\":\"0x01\"}]}"));
+        assert!(!check("<html>captive portal</html>"));
+        assert!(!check("{\"error\":1}"));
+        assert!(!check("{\"error\":\"no head\",\"amiibo\":[]}"));
+        assert!(!check("{\"amiibo\":[{\"head\":\"0x01\"}"), "truncated");
+        assert!(!check(""));
     }
 
     #[test]
@@ -123,7 +158,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let dest = d.path().join("x.json");
         let e = download(Command::new("definitely-not-curl-zerotag"), URL, &dest, &AtomicBool::new(false)).unwrap_err();
-        assert!(e.contains("curl is not installed"), "{e}");
+        assert_eq!(e, UpdateError::CurlMissing);
         assert!(!dest.exists() && fs::read_dir(d.path()).unwrap().count() == 0);
     }
 
@@ -133,7 +168,7 @@ mod tests {
         let dest = d.path().join("x.json");
         fs::write(&dest, "previous").unwrap();
         let e = download(Command::new("curl"), "http://127.0.0.1:9/x", &dest, &AtomicBool::new(false)).unwrap_err();
-        assert!(!e.is_empty());
+        assert!(!e.to_string().is_empty());
         assert_eq!(fs::read_to_string(&dest).unwrap(), "previous");
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1); // no .part / .err left
     }
@@ -147,7 +182,7 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let t = Instant::now();
         let e = download(fake, URL, &d.path().join("x.json"), &cancel).unwrap_err();
-        assert_eq!(e, "cancelled");
+        assert_eq!(e, UpdateError::Cancelled);
         assert!(t.elapsed() < Duration::from_secs(5));
     }
 

@@ -19,7 +19,7 @@ fn blank() -> [u8; 540] {
     im[8] = uid[3] ^ uid[4] ^ uid[5] ^ uid[6];
     im[9] = 0x48;
     im[12..16].copy_from_slice(&[0xE1, 0x10, 0x3E, 0x00]); // NTAG215 capability container
-    // NDEF TLV with one text record "hello" (en), so a phone has something to display.
+                                                           // NDEF TLV with one text record "hello" (en), so a phone has something to display.
     let ndef = [0x03, 0x0C, 0xD1, 0x01, 0x08, 0x54, 0x02, b'e', b'n', b'h', b'e', b'l', b'l', b'o', 0xFE];
     im[16..16 + ndef.len()].copy_from_slice(&ndef);
     im[536] = 0x80;
@@ -65,7 +65,12 @@ fn main() {
         std::thread::spawn(move || {
             let mut last = (u32::MAX, u32::MAX, false, false);
             while !done.load(Relaxed) {
-                let now = (stats.reads.load(Relaxed), stats.writes.load(Relaxed), stats.field.load(Relaxed), stats.selected.load(Relaxed));
+                let now = (
+                    stats.reads.load(Relaxed),
+                    stats.writes.load(Relaxed),
+                    stats.field.load(Relaxed),
+                    stats.selected.load(Relaxed),
+                );
                 if now != last {
                     println!("field={} selected={} reads={} writes={}", now.2 as u8, now.3 as u8, now.0, now.1);
                     last = now;

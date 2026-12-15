@@ -9,12 +9,37 @@ use std::io;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+/// What a failed start of the Cap tells the user to do about it (decided where the system error is known).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FailKind {
+    #[default]
+    Other,
+    /// The SPI device is missing: the overlay is not loaded (`cap-setup`).
+    OverlayMissing,
+    /// Not allowed to open the SPI / GPIO / power devices.
+    PermissionDenied,
+}
+
 #[derive(Debug)]
-pub struct Error(pub String);
+pub struct Error {
+    /// Technical detail (English), kept for logs and the raw line shown on screen.
+    pub message: String,
+    pub kind: FailKind,
+}
+
+impl Error {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self { message: message.into(), kind: FailKind::Other }
+    }
+
+    pub fn with_kind(message: impl Into<String>, kind: FailKind) -> Self {
+        Self { message: message.into(), kind }
+    }
+}
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -22,7 +47,7 @@ impl std::error::Error for Error {}
 
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
-        Error(format!("SPI transfer failed: {e}"))
+        Error::new(format!("SPI transfer failed: {e}"))
     }
 }
 
@@ -67,7 +92,7 @@ impl<B: Bus> Chip<B> {
         bus.transfer(&tx, &mut rx)?;
         let identity = rx[1];
         if identity & IDENTITY_TYPE_MASK != IDENTITY_TYPE_SHIFTED {
-            return Err(Error(format!(
+            return Err(Error::new(format!(
                 "unexpected IC identity 0x{identity:02X} (expected type bits 0x28): is the Cap CC1101 installed and powered?"
             )));
         }
@@ -222,7 +247,7 @@ impl<B: Bus> Chip<B> {
 
     /// No-response timer, 64/fc steps (4.72 us), as selected by the default timer control value.
     pub(crate) fn set_no_response_timer_ms(&mut self, ms: u64) -> io::Result<()> {
-        let steps = (ms * 1000 * 13_560_000 + 64 * 1_000_000 - 1) / (64 * 1_000_000);
+        let steps = (ms * 1000 * 13_560_000).div_ceil(64 * 1_000_000);
         let nrt = steps.clamp(1, 0xFFFF) as u16;
         self.write_regs(REG_NO_RESPONSE_TIMER1, &nrt.to_be_bytes(), false)
     }
@@ -249,7 +274,7 @@ impl<B: Bus> Chip<B> {
     /// Brings the chip out of reset, starts the oscillator and configures NFC-A at 106 kbit/s.
     pub fn init_nfc_a(&mut self) -> Result<(), Error> {
         fn fail(step: &str) -> Error {
-            Error(format!("ST25R3916 init failed at: {step}"))
+            Error::new(format!("ST25R3916 init failed at: {step}"))
         }
         // Register writes whose failure the C++ driver also ignores.
         macro_rules! w {
@@ -414,9 +439,8 @@ impl<B: Bus> Chip<B> {
 
     /// REQA/WUPA + anticollision + select (cascade levels 1..3). Errs with "no tag" when nothing answers.
     pub fn detect_tag(&mut self) -> Result<Tag, String> {
-        let mut tag = Tag::default();
         // WUPA also wakes tags left in the HALT state.
-        tag.atqa = self.request(true).ok_or("no tag")?;
+        let mut tag = Tag { atqa: self.request(true).ok_or("no tag")?, ..Tag::default() };
         for level in 1..=3u8 {
             let id = self.anticollision(level)?;
             let sak = self.select_level(level, &id).ok_or("select failed")?;
@@ -454,10 +478,11 @@ impl<B: Bus> Chip<B> {
         self.type2(&[0x30, page], &mut rx, 16).then(|| rx[..16].try_into().unwrap())
     }
 
-    /// Reads pages 0..=131 of the tag in `image` (540 bytes; pages 130-134 are not signed and not needed).
+    /// Reads the 135 pages (0..=134, 540 bytes) of an NTAG215 selected by `detect_tag`. The last READ starts at
+    /// page 132 and returns 4 pages (the 4th wraps around and is dropped).
     pub fn dump_ntag215(&mut self) -> Option<[u8; 540]> {
         let mut image = [0u8; 540];
-        for first in (0..=128u8).step_by(4) {
+        for first in (0..=132u8).step_by(4) {
             let page = self.type2_read(first)?;
             let off = first as usize * 4;
             let n = (540 - off).min(16);
@@ -511,7 +536,7 @@ mod tests {
     fn identity_is_checked() {
         let bus = MockBus::default(); // every register reads 0x00: Cap unpowered
         let err = Chip::open(bus, None).err().unwrap();
-        assert!(err.0.contains("0x00"), "{}", err.0);
+        assert!(err.message.contains("0x00"), "{}", err.message);
         let c = chip();
         assert_eq!((c.ic_identity(), c.revision()), (0x2A, 2));
     }

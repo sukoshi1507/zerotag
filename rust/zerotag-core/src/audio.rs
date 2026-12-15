@@ -110,7 +110,7 @@ pub fn make_sound(sound: Sound) -> Vec<i16> {
 /// A 7 s loop in A minor: arpeggio, bass, hats and a small lead, tracker style (16th notes at 140 bpm).
 pub fn make_music() -> Vec<i16> {
     let step = 60000.0 / 140.0 / 4.0; // ms per 16th
-    // Chords (Am F C G): root note of the bass and the three notes of the arpeggio.
+                                      // Chords (Am F C G): root note of the bass and the three notes of the arpeggio.
     const BASS: [i32; 4] = [45, 41, 48, 43];
     const CHORD: [[i32; 3]; 4] = [[57, 60, 64], [53, 57, 60], [60, 64, 67], [55, 59, 62]];
     // Lead: two bars of melody, one value per 16th (0 = rest), repeated twice with a variation.
@@ -119,13 +119,14 @@ pub fn make_music() -> Vec<i16> {
         [81, 0, 0, 81, 0, 79, 0, 76, 77, 0, 0, 76, 0, 0, 72, 0, 76, 0, 0, 79, 0, 83, 0, 79, 74, 0, 71, 0, 67, 0, 0, 0],
     ];
     let mut m = Vec::new();
-    for round in 0..2usize {
+    for (round, lead) in LEAD.iter().enumerate() {
         for s in 0..32usize {
             let t = (round * 32 + s) as f64 * step;
             let c = s / 8;
             add_note(&mut m, t, step * 0.9, CHORD[c][s % 3] + 12, Wave::Square25, 0.10, 2.2); // arpeggio
             if s % 4 == 0 {
-                add_note(&mut m, t, step * 3.6, BASS[c], Wave::Triangle, 0.30, 1.6); // bass
+                add_note(&mut m, t, step * 3.6, BASS[c], Wave::Triangle, 0.30, 1.6);
+                // bass
             }
             if s % 2 == 1 {
                 add_note(&mut m, t, step * 0.5, 60, Wave::Noise, 0.07, 4.0); // hat
@@ -133,8 +134,9 @@ pub fn make_music() -> Vec<i16> {
             if s % 8 == 0 {
                 add_note(&mut m, t, step * 1.5, 40, Wave::Noise, 0.16, 5.0); // kick-ish thump
             }
-            if LEAD[round][s] != 0 {
-                add_note(&mut m, t, step * 2.0, LEAD[round][s], Wave::Square50, 0.14, 2.0); // lead
+            if lead[s] != 0 {
+                add_note(&mut m, t, step * 2.0, lead[s], Wave::Square50, 0.14, 2.0);
+                // lead
             }
         }
     }
@@ -198,7 +200,12 @@ pub fn start_music() {
         if let Some((child, mut stdin)) = spawn_aplay() {
             *MUSIC_CHILD.lock().unwrap() = Some(child);
             // The same buffer is written again and again into one aplay: the loop has no gap.
-            while !MUSIC_STOP.load(SeqCst) && stdin.write_all(&pcm).is_ok() {}
+            // (write_all blocks on the pipe while aplay plays: not a busy loop.)
+            loop {
+                if MUSIC_STOP.load(SeqCst) || stdin.write_all(&pcm).is_err() {
+                    break;
+                }
+            }
             drop(stdin);
             if let Some(mut c) = MUSIC_CHILD.lock().unwrap().take() {
                 let _ = c.kill();

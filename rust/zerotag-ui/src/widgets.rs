@@ -3,8 +3,8 @@
 
 use crate::canvas::{Canvas, Rgb};
 use crate::font::Fonts;
-use crate::thumbs::Thumbnails;
 use crate::style::*;
+use crate::thumbs::Thumbnails;
 use crate::{SCREEN_H, SCREEN_W};
 
 /// Everything a screen needs to draw: the canvas and the fonts.
@@ -21,6 +21,7 @@ impl Painter<'_> {
     }
 
     /// One line of text, cut with "..." when `max_w` is given and the text is longer.
+    #[allow(clippy::too_many_arguments)] // drawing primitives take plain coordinates, colours and sizes
     pub fn text(&mut self, s: &str, px: u32, bold: bool, color: Rgb, x: i32, y: i32, max_w: Option<i32>) {
         match max_w {
             Some(w) => {
@@ -34,6 +35,7 @@ impl Painter<'_> {
     }
 
     /// Wrapped text; returns the number of lines drawn.
+    #[allow(clippy::too_many_arguments)] // drawing primitives take plain coordinates, colours and sizes
     pub fn paragraph(&mut self, s: &str, px: u32, bold: bool, color: Rgb, x: i32, y: i32, w: i32) -> usize {
         let lines = self.fonts.wrap(s, px, bold, w);
         let lh = self.fonts.line_height(px, bold);
@@ -44,6 +46,7 @@ impl Painter<'_> {
     }
 
     /// Text centred in the box (x, y, w, h).
+    #[allow(clippy::too_many_arguments)] // drawing primitives take plain coordinates, colours and sizes
     pub fn text_centered(&mut self, s: &str, px: u32, bold: bool, color: Rgb, x: i32, y: i32, w: i32, h: i32) {
         let tw = self.fonts.width(s, px, bold);
         let th = self.fonts.line_height(px, bold);
@@ -125,7 +128,15 @@ impl Painter<'_> {
         self.rect(INSET, FOOT_TOP, INNER_W, FOOT_H, BAR);
         self.rect(INSET, FOOT_TOP, INNER_W, 1, BORDER);
         if let Some((msg, is_error)) = banner {
-            self.text(msg, 10, false, if is_error { ERROR } else { PRIMARY }, INSET + 6, FOOT_TOP + 3, Some(INNER_W - 12));
+            self.text(
+                msg,
+                10,
+                false,
+                if is_error { ERROR } else { PRIMARY },
+                INSET + 6,
+                FOOT_TOP + 3,
+                Some(INNER_W - 12),
+            );
             return;
         }
         let mut x = INSET + 6;
@@ -180,7 +191,12 @@ impl Painter<'_> {
         for sy in 0..sprite.h.min(h as usize) {
             for sx in 0..sprite.w.min(w as usize) {
                 let px = &sprite.rgba[(sy * sprite.w + sx) * 4..][..4];
-                self.canvas.blend(x + sx as i32, y + sy as i32, (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32, px[3]);
+                self.canvas.blend(
+                    x + sx as i32,
+                    y + sy as i32,
+                    (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32,
+                    px[3],
+                );
             }
         }
     }
@@ -211,7 +227,17 @@ impl Painter<'_> {
             self.cursor(INSET + 4, y + 8);
         }
         self.thumb(id, 20, y + 2, 20);
-        let tw = LIST_W - 36 - if badge.is_empty() { if favorite { 20 } else { 8 } } else { 50 };
+        let tw = LIST_W
+            - 36
+            - if badge.is_empty() {
+                if favorite {
+                    20
+                } else {
+                    8
+                }
+            } else {
+                50
+            };
         self.text(name, 11, selected, TEXT, 36, y + 2, Some(tw));
         self.text(sub, 9, false, DIM, 36, y + 14, Some(LIST_W - 44));
         if !badge.is_empty() {

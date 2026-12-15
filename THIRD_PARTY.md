@@ -15,6 +15,7 @@ ZeroTag itself is MIT licensed (see `LICENSE`). The Rust version uses or derives
 | [png](https://github.com/image-rs/image-png) | thumbnails and screenshots | MIT OR Apache-2.0 |
 | [serde_json](https://github.com/serde-rs/json) | catalogue files | MIT OR Apache-2.0 |
 | [spidev](https://github.com/rust-embedded/rust-spidev), [gpiocdev](https://github.com/warthog618/gpiocdev-rs) | SPI and GPIO access to the Cap | MIT/Apache-2.0, Apache-2.0 OR MIT |
+| [libc](https://github.com/rust-lang/libc) | system calls of the Gh0st OS link and the home directory lookup | MIT OR Apache-2.0 |
 | [getrandom](https://github.com/rust-random/getrandom), [zeroize](https://github.com/RustCrypto/utils), [os_pipe](https://github.com/oconnor663/os_pipe.rs), [chrono](https://github.com/chronotope/chrono) | random UIDs, wiping secrets, helper processes, file names | MIT OR Apache-2.0 (os_pipe: MIT) |
 
 The dependency tree (`cargo metadata`) only contains permissive licenses (MIT, Apache-2.0, BSD-3-Clause, Zlib, Unicode-3.0

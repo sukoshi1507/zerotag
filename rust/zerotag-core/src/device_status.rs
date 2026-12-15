@@ -136,7 +136,8 @@ mod tests {
     #[test]
     fn empty_roots_give_the_defaults() {
         let d = tempfile::tempdir().unwrap();
-        let roots = Roots { power_supply: d.path().join("a"), net_class: d.path().join("b"), wireless: d.path().join("c") };
+        let roots =
+            Roots { power_supply: d.path().join("a"), net_class: d.path().join("b"), wireless: d.path().join("c") };
         assert_eq!(read_device_status_from(&roots), DeviceStatus::default());
     }
 

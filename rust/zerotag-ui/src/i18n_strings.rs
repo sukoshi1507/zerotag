@@ -191,11 +191,17 @@ pub enum Str {
     UpdateFailed,
     BadgeNew,
     BadgeSoon,
+    UpdateCurlMissing,
+    UpdateTimeout,
+    UpdateBadAnswer,
+    CapSudoMissing,
+    UnknownId,
 }
 
-pub const COUNT: usize = 188;
+pub const COUNT: usize = 193;
 
 /// Indexed by `Str as usize`: [French, English, Japanese, Simplified Chinese].
+#[rustfmt::skip]
 pub static TABLE: [[&str; 4]; COUNT] = [
     ["Bibliothèque", "Library", "ライブラリ", "资料库"],
     ["Catalogue", "Catalogue", "カタログ", "图鉴"],
@@ -385,4 +391,9 @@ pub static TABLE: [[&str; 4]; COUNT] = [
     ["Échec : %s", "Failed: %s", "失敗: %s", "失败：%s"],
     ["NOUV.", "NEW", "新着", "新品"],
     ["BIENT.", "SOON", "近日", "即将"],
+    ["curl n'est pas installé (sudo apt install curl)", "curl is not installed (sudo apt install curl)", "curlがインストールされていません (sudo apt install curl)", "未安装curl（sudo apt install curl）"],
+    ["Délai dépassé", "Timed out", "タイムアウト", "超时"],
+    ["Réponse inattendue du serveur", "Unexpected answer from the server", "サーバーから予期しない応答", "服务器返回了意外的内容"],
+    ["sudo est introuvable", "sudo not found", "sudoが見つかりません", "找不到sudo"],
+    ["Inconnu %s", "Unknown %s", "不明 %s", "未知 %s"],
 ];

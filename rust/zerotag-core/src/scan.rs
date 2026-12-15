@@ -2,7 +2,7 @@
 //! Scan of a real amiibo: reads the 135 pages of an NTAG215 placed on the Cap (port of scan_read_tag / scan_worker).
 
 use crate::amiibo::{Entry, TagImage, NTAG215_SIZE};
-use crate::nfc::{Bus, Chip, Error};
+use crate::nfc::{Bus, Chip, Error, FailKind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -58,7 +58,8 @@ pub fn read_ntag215(tag: &mut impl Type2, progress: &AtomicU32) -> Result<TagIma
 pub fn backup_stem(entry: Option<&Entry>, image: &TagImage) -> String {
     let uid: String = [0, 1, 2, 4, 5, 6, 7].iter().map(|&i| format!("{:02X}", image[i])).collect();
     let Some(entry) = entry else { return uid };
-    let mut stem: String = entry.name.bytes().map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' }).collect();
+    let mut stem: String =
+        entry.name.bytes().map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' }).collect();
     if stem.is_empty() {
         stem = entry.id.clone();
     }
@@ -90,6 +91,7 @@ pub struct ScanSnapshot {
     pub issue: ScanIssue,
     pub issue_page: u32,
     pub error: String,
+    pub error_kind: FailKind,
 }
 
 /// State shared between the scan thread and the UI.
@@ -98,7 +100,7 @@ pub struct ScanShared {
     progress: AtomicU32,
     issue: AtomicU8,
     issue_page: AtomicU32,
-    error: Mutex<String>,
+    error: Mutex<(String, FailKind)>,
     image: Mutex<Option<TagImage>>,
     stop: AtomicBool,
 }
@@ -110,7 +112,7 @@ impl ScanShared {
             progress: AtomicU32::new(0),
             issue: AtomicU8::new(0),
             issue_page: AtomicU32::new(0),
-            error: Mutex::new(String::new()),
+            error: Mutex::new((String::new(), FailKind::Other)),
             image: Mutex::new(None),
             stop: AtomicBool::new(false),
         }
@@ -133,12 +135,14 @@ impl ScanShared {
             2 => ScanIssue::Interrupted,
             _ => ScanIssue::None,
         };
+        let error = self.error.lock().unwrap().clone();
         ScanSnapshot {
             phase,
             progress: self.progress.load(SeqCst),
             issue,
             issue_page: self.issue_page.load(SeqCst),
-            error: self.error.lock().unwrap().clone(),
+            error: error.0,
+            error_kind: error.1,
         }
     }
 }
@@ -159,7 +163,7 @@ impl ScanSession {
             let mut chip = match chip {
                 Ok(c) => c,
                 Err(e) => {
-                    *s.error.lock().unwrap() = e.0;
+                    *s.error.lock().unwrap() = (e.message, e.kind);
                     s.set_phase(ScanPhase::Failed);
                     return;
                 }
@@ -298,7 +302,8 @@ mod tests {
         let mut image = [0u8; 540];
         image[..8].copy_from_slice(&[0x04, 0x11, 0x22, 0xBC, 0x33, 0x44, 0x55, 0x66]);
         assert_eq!(backup_stem(None, &image), "04112233445566");
-        let entry = Entry { id: "01010000000e0002".into(), name: "Link - Ocarina of Time".into(), ..Default::default() };
+        let entry =
+            Entry { id: "01010000000e0002".into(), name: "Link - Ocarina of Time".into(), ..Default::default() };
         assert_eq!(backup_stem(Some(&entry), &image), "Link___Ocarina_of_Time_33445566");
         let nameless = Entry { id: "0123456789abcdef".into(), ..Default::default() };
         assert_eq!(backup_stem(Some(&nameless), &image), "0123456789abcdef_33445566");
@@ -306,7 +311,9 @@ mod tests {
 
     #[test]
     fn a_failing_open_ends_in_the_failed_phase_with_the_reason() {
-        let s = ScanSession::start(|| -> Result<Chip<NoBus>, Error> { Err(Error("cannot open /dev/spidev0.2: No such file".into())) });
+        let s = ScanSession::start(|| -> Result<Chip<NoBus>, Error> {
+            Err(Error::with_kind("cannot open /dev/spidev0.2: No such file", FailKind::OverlayMissing))
+        });
         for _ in 0..200 {
             if s.snapshot().phase == ScanPhase::Failed {
                 break;
@@ -316,6 +323,7 @@ mod tests {
         let snap = s.snapshot();
         assert_eq!(snap.phase, ScanPhase::Failed);
         assert!(snap.error.contains("spidev"));
+        assert_eq!(snap.error_kind, FailKind::OverlayMissing);
         assert!(s.finish().is_none());
     }
 

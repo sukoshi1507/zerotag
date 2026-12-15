@@ -4,8 +4,9 @@
 #
 #   packaging/build-rust-deb.sh [--with-images] [--revision rev1]
 #
-# The amiibo thumbnails (artwork owned by Nintendo) are only packaged with --with-images, for a private build;
-# the public package never contains them. Needs the aarch64 Rust target and aarch64-linux-gnu-gcc (see rust/.cargo/config.toml).
+# The amiibo thumbnails (artwork owned by Nintendo, display only) are packaged only with --with-images: the package
+# published in the store is built with it (fetch them first with tools/fetch_amiibo_images.py), a plain build has none.
+# Needs the aarch64 Rust target and aarch64-linux-gnu-gcc (see rust/.cargo/config.toml).
 # Output: dist/ZeroTag_<version>_<revision>_arm64.deb
 set -eu
 
@@ -16,14 +17,17 @@ WITH_IMAGES=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --with-images) WITH_IMAGES=1 ;;
-        --revision) shift; REVISION=$1 ;;
+        --revision) [ $# -ge 2 ] || { echo "--revision needs a value" >&2; exit 2; }; shift; REVISION=$1 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/rust/Cargo.toml" | head -1)
-[ -n "$VERSION" ] || { echo "cannot read the version from rust/Cargo.toml" >&2; exit 1; }
+case "$REVISION" in
+    ''|*[!A-Za-z0-9.~+]*) echo "invalid revision: '$REVISION'" >&2; exit 2 ;;
+esac
+# Cargo.toml, app-builder.json and CHANGELOG.md must agree (fails otherwise).
+VERSION=$("$ROOT/packaging/check-version.sh")
 ARCH=arm64
 NAME=ZeroTag_${VERSION}_${REVISION}_${ARCH}
 STAGE="$ROOT/dist/rust-deb/$NAME"
@@ -31,7 +35,7 @@ OUT="$ROOT/dist/$NAME.deb"
 MAINTAINER="sukoshi1507 <17269210+sukoshi1507@users.noreply.github.com>"
 
 echo "== building zerotag $VERSION for aarch64"
-(cd "$ROOT/rust" && "$CARGO" build --release --target aarch64-unknown-linux-gnu -p zerotag-app)
+(cd "$ROOT/rust" && "$CARGO" build --release --locked --target aarch64-unknown-linux-gnu -p zerotag-app)
 BIN="$ROOT/rust/target/aarch64-unknown-linux-gnu/release/zerotag"
 [ -x "$BIN" ] || { echo "missing $BIN" >&2; exit 1; }
 

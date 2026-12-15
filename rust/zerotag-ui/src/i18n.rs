@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Translations (French, English, Japanese). The table is generated from tools/i18n_strings.tsv.
+//! Translations (French, English, Japanese, Simplified Chinese). The table is generated from tools/i18n_strings.tsv.
 
 use crate::i18n_strings::{Str, TABLE};
 
@@ -107,8 +107,27 @@ mod tests {
         assert_eq!(TABLE.len(), COUNT);
         for (i, row) in TABLE.iter().enumerate() {
             assert!(row.iter().all(|s| !s.is_empty()), "empty translation in row {i}");
-            let count = |s: &str| s.matches('%').count();
-            assert!(row.iter().all(|s| count(s) == count(row[0])), "placeholders differ: {row:?}");
+            assert_eq!(row.len(), LANG_COUNT);
+            // The ordered list of placeholders (%s %d %zu %u %%) must be the same in every language.
+            let tokens = |s: &str| -> Vec<String> {
+                let mut out = Vec::new();
+                let mut it = s.char_indices().peekable();
+                while let Some((i, c)) = it.next() {
+                    if c == '%' {
+                        let rest = &s[i + 1..];
+                        let tok = ["zu", "s", "d", "u", "%"]
+                            .iter()
+                            .find(|t| rest.starts_with(**t))
+                            .unwrap_or_else(|| panic!("bad placeholder in {s:?}"));
+                        out.push(format!("%{tok}"));
+                        for _ in 0..tok.len() {
+                            it.next();
+                        }
+                    }
+                }
+                out
+            };
+            assert!(row.iter().all(|s| tokens(s) == tokens(row[0])), "placeholders differ: {row:?}");
         }
     }
 

@@ -5,10 +5,10 @@ use zerotag_core::amiibo::Database;
 use zerotag_ui::screens::detail::{self, Confirm, DetailView};
 use zerotag_ui::screens::emulation::{self, EmulationView};
 use zerotag_ui::screens::facets::{self, FacetRow, FacetsView};
-use zerotag_ui::screens::settings::{self, toggle_value, SettingsRow, SettingsView, Status};
+use zerotag_ui::screens::library::{self, LibraryRow, LibraryView, Signature, Tab};
 use zerotag_ui::screens::manual::{self, ManualView};
 use zerotag_ui::screens::scan::{self, ScanIssueView, ScanPhaseView, ScanView};
-use zerotag_ui::screens::library::{self, LibraryRow, LibraryView, Signature, Tab};
+use zerotag_ui::screens::settings::{self, toggle_value, SettingsRow, SettingsView, Status};
 use zerotag_ui::thumbs::Thumbnails;
 use zerotag_ui::widgets::Painter;
 use zerotag_ui::{Canvas, Fonts, Lang, SCREEN_H, SCREEN_W};
@@ -26,7 +26,11 @@ fn main() {
     let thumbs = Thumbnails::new(vec![std::path::Path::new(&a[3]).parent().unwrap().join("images")]);
     let pick = |name: &str, series: &str| {
         let by_name = db.entries().iter().filter(|e| e.name.starts_with(name));
-        by_name.clone().find(|e| e.amiibo_series == series).or_else(|| by_name.clone().next()).unwrap_or_else(|| panic!("{name}"))
+        by_name
+            .clone()
+            .find(|e| e.amiibo_series == series)
+            .or_else(|| by_name.clone().next())
+            .unwrap_or_else(|| panic!("{name}"))
     };
     let samples = [
         (pick("Link", "Super Smash Bros."), true, "04:E1:7B:16:71:2F:06", Signature::Valid),
@@ -95,6 +99,7 @@ fn main() {
         field: true,
         selected: true,
         error: None,
+        error_kind: Default::default(),
         reads: 143,
         writes: 2,
         rotations: 0,
@@ -109,10 +114,30 @@ fn main() {
 
     let rows = vec![
         SettingsRow { title: "Langue".into(), value: format!("< {} >", lang.native_name()), ..Default::default() },
-        SettingsRow { title: "Rotation d'UID".into(), detail: "Nouvel UID après chaque lecture".into(), value: toggle_value(lang, false), ..Default::default() },
-        SettingsRow { title: "Cap CC1101 – NFC".into(), detail: "ST25R3916 détecté, révision 2".into(), status: Some(Status::Ok), ..Default::default() },
-        SettingsRow { title: "Clés trouvées".into(), detail: "~/.zerotag/key_retail.bin".into(), status: Some(Status::Ok), ..Default::default() },
-        SettingsRow { title: "Dossier des amiibo".into(), detail: "~/amiibo – 6 sauvegardes – 954 personnages".into(), status: Some(Status::Warning), ..Default::default() },
+        SettingsRow {
+            title: "Rotation d'UID".into(),
+            detail: "Nouvel UID après chaque lecture".into(),
+            value: toggle_value(lang, false),
+            ..Default::default()
+        },
+        SettingsRow {
+            title: "Cap CC1101 – NFC".into(),
+            detail: "ST25R3916 détecté, révision 2".into(),
+            status: Some(Status::Ok),
+            ..Default::default()
+        },
+        SettingsRow {
+            title: "Clés trouvées".into(),
+            detail: "~/.zerotag/key_retail.bin".into(),
+            status: Some(Status::Ok),
+            ..Default::default()
+        },
+        SettingsRow {
+            title: "Dossier des amiibo".into(),
+            detail: "~/amiibo – 6 sauvegardes – 954 personnages".into(),
+            status: Some(Status::Warning),
+            ..Default::default()
+        },
     ];
     let view = SettingsView { lang, rows: &rows, selected: 1, top: 0, banner: None, battery: Some((83, false)) };
     settings::render(&mut Painter { canvas: &mut canvas, fonts: &fonts, thumbs: None }, &view);
@@ -123,7 +148,8 @@ fn main() {
         FacetRow { title: "Jeu".into(), right: "41 valeurs".into() },
         FacetRow { title: "Type".into(), right: "5 valeurs".into() },
     ];
-    let view = FacetsView { lang, browsing: None, rows: &rows, selected: 0, top: 0, banner: None, battery: Some((83, false)) };
+    let view =
+        FacetsView { lang, browsing: None, rows: &rows, selected: 0, top: 0, banner: None, battery: Some((83, false)) };
     facets::render(&mut Painter { canvas: &mut canvas, fonts: &fonts, thumbs: None }, &view);
     save(&canvas, &format!("{}/facets_{}.png", a[2], a[1]));
 

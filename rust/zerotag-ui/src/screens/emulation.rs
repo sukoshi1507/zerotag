@@ -6,25 +6,25 @@ use crate::style::*;
 use crate::widgets::{clip_chars, Painter};
 use crate::{Str, SCREEN_H, SCREEN_W};
 
-/// What the error text of a failed start says about the cause (the same substring tests as the C++ version).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What to tell the user about a failed start of the Cap (decided by the caller from the system error, not from text).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ErrorKind {
     /// The SPI overlay is not loaded.
     Overlay,
     /// Not allowed to open the SPI / GPIO devices.
     Permissions,
+    #[default]
     Generic,
 }
 
-pub fn classify_error(error: &str) -> ErrorKind {
-    let perms = ["Permission", "denied", "open", "GPIO"].iter().any(|k| error.contains(k));
-    let overlay = ["spidev", "No such file"].iter().any(|k| error.contains(k));
-    if overlay {
-        ErrorKind::Overlay
-    } else if perms {
-        ErrorKind::Permissions
-    } else {
-        ErrorKind::Generic
+impl ErrorKind {
+    /// The one-line advice shown under the error.
+    pub fn hint(self) -> Str {
+        match self {
+            ErrorKind::Overlay => Str::ErrSpi,
+            ErrorKind::Permissions => Str::ErrPerms,
+            ErrorKind::Generic => Str::ErrGeneric,
+        }
     }
 }
 
@@ -39,6 +39,7 @@ pub struct EmulationView<'a> {
     /// A reader has selected the tag.
     pub selected: bool,
     pub error: Option<&'a str>,
+    pub error_kind: ErrorKind,
     pub reads: u32,
     pub writes: u32,
     pub rotations: u32,
@@ -76,12 +77,7 @@ pub fn render(p: &mut Painter, v: &EmulationView) {
     if let Some(error) = v.error {
         p.paragraph(t(Str::EmuFailed), 12, true, ERROR, x, 28, w);
         p.paragraph(&clip_chars(error, 90), 9, false, TEXT, x, 48, w);
-        let hint = match classify_error(error) {
-            ErrorKind::Overlay => Str::ErrSpi,
-            ErrorKind::Permissions => Str::ErrPerms,
-            ErrorKind::Generic => Str::ErrGeneric,
-        };
-        p.paragraph(t(hint), 9, false, DIM, x, 88, w);
+        p.paragraph(t(v.error_kind.hint()), 9, false, DIM, x, 88, w);
     } else {
         let state = if v.selected {
             Str::EmuConnected
@@ -125,10 +121,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn error_kinds() {
-        assert_eq!(classify_error("cannot open /dev/spidev0.2: No such file or directory"), ErrorKind::Overlay);
-        assert_eq!(classify_error("cannot open /dev/spidev0.2: Permission denied"), ErrorKind::Overlay); // spidev wins, as in C++
-        assert_eq!(classify_error("cannot request GPIO26: Permission denied"), ErrorKind::Permissions);
-        assert_eq!(classify_error("ST25R3916 init failed at: oscillator"), ErrorKind::Generic);
+    fn each_kind_has_its_own_advice() {
+        assert_eq!(ErrorKind::Overlay.hint(), Str::ErrSpi);
+        assert_eq!(ErrorKind::Permissions.hint(), Str::ErrPerms);
+        assert_eq!(ErrorKind::default().hint(), Str::ErrGeneric);
     }
 }

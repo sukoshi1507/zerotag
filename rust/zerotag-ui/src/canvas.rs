@@ -53,6 +53,7 @@ impl Canvas {
     }
 
     /// A filled box with a border of `bw` pixels drawn inside it (like a CSS border-box).
+    #[allow(clippy::too_many_arguments)] // drawing primitives take plain coordinates, colours and sizes
     pub fn bordered(&mut self, x: i32, y: i32, w: i32, h: i32, fill: Rgb, bw: i32, border: Rgb) {
         self.fill_rect(x, y, w, h, border);
         self.fill_rect(x + bw, y + bw, w - 2 * bw, h - 2 * bw, fill);
@@ -149,7 +150,7 @@ mod tests {
         assert_eq!(c.get(10, 3), Some(0xFF0000)); // 7 px above the centre: on the border
         assert_eq!(c.get(0, 0), Some(0)); // outside
         assert_eq!(c.get(10, 2).map(|p| p >> 16 & 0xFF).map(|r| r > 0 && r < 255), Some(true)); // soft edge
-        // symmetric
+                                                                                                // symmetric
         assert_eq!(c.get(3, 10), c.get(17, 10));
         assert_eq!(c.get(10, 3), c.get(10, 17));
     }

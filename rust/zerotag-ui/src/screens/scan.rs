@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The scan screen (F4 in the library): waits for a figure on the Cap, reads it, saves it.
 
-use super::emulation::{classify_error, ErrorKind};
+use super::emulation::ErrorKind;
 use crate::i18n::{format, tr, Lang};
 use crate::style::*;
 use crate::widgets::{clip_chars, Painter};
@@ -12,10 +12,22 @@ use crate::{Str, SCREEN_H, SCREEN_W};
 pub enum ScanPhaseView {
     Opening,
     /// `issue`: the last attempt failed because of this.
-    Waiting { issue: Option<ScanIssueView> },
-    Reading { progress: u32 },
-    Saved { name: Option<String>, entry_id: String, file: String, uid: String },
-    Failed { message: String },
+    Waiting {
+        issue: Option<ScanIssueView>,
+    },
+    Reading {
+        progress: u32,
+    },
+    Saved {
+        name: Option<String>,
+        entry_id: String,
+        file: String,
+        uid: String,
+    },
+    Failed {
+        message: String,
+        kind: ErrorKind,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +66,9 @@ pub fn render(p: &mut Painter, v: &ScanView) {
     p.canvas.ring(cx, cy, 44.0, 2.0, BACKGROUND, inner);
     p.canvas.ring(cx, cy, 28.0, 2.0, SURFACE, CREAM);
     match v.phase {
-        ScanPhaseView::Saved { entry_id, .. } if !entry_id.is_empty() => p.thumb(entry_id, cx as i32 - 14, cy as i32 - 22, 46),
+        ScanPhaseView::Saved { entry_id, .. } if !entry_id.is_empty() => {
+            p.thumb(entry_id, cx as i32 - 14, cy as i32 - 22, 46)
+        }
         _ => p.triforce(cx as i32 - 9, cy as i32 - 4),
     }
 
@@ -93,15 +107,10 @@ pub fn render(p: &mut Painter, v: &ScanView) {
             p.text(file, 9, false, DIM, x, 66, Some(w));
             p.text(&format!("UID {uid}"), 9, false, TEXT, x, 80, Some(w));
         }
-        ScanPhaseView::Failed { message } => {
+        ScanPhaseView::Failed { message, kind } => {
             p.paragraph(t(Str::ScanFailed), 12, true, ERROR, x, 28, w);
             p.paragraph(&clip_chars(message, 90), 9, false, TEXT, x, 48, w);
-            let hint = match classify_error(message) {
-                ErrorKind::Overlay => Str::ErrSpi,
-                ErrorKind::Permissions => Str::ErrPerms,
-                ErrorKind::Generic => Str::ErrGeneric,
-            };
-            p.paragraph(t(hint), 9, false, DIM, x, 92, w);
+            p.paragraph(t(kind.hint()), 9, false, DIM, x, 92, w);
         }
     }
     p.footer(&[(t(Str::KeyEsc), t(Str::HintBack))], v.banner);

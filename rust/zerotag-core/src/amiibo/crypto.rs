@@ -75,8 +75,15 @@ impl Keys {
     }
 
     pub fn load(path: impl AsRef<Path>) -> io::Result<Self> {
-        let mut buf = std::fs::read(path)?;
-        let keys = Self::from_bytes(&buf[..buf.len().min(KEYS_FILE_SIZE)]);
+        use std::io::Read;
+        // At most one byte more than a key file: a wrong (huge) file is refused without being read whole.
+        let mut buf = Vec::with_capacity(KEYS_FILE_SIZE + 1);
+        let read = std::fs::File::open(path).and_then(|f| f.take(KEYS_FILE_SIZE as u64 + 1).read_to_end(&mut buf));
+        if let Err(e) = read {
+            buf.zeroize();
+            return Err(e);
+        }
+        let keys = Self::from_bytes(&buf);
         buf.zeroize();
         keys.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a valid key file"))
     }
@@ -228,4 +235,27 @@ pub(crate) fn pack(keys: &Keys, plain: &[u8; PLAIN_SIZE], tag: &mut [u8]) {
     internal_to_tag(&out, tag);
     buf.zeroize();
     out.zeroize();
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+
+    #[test]
+    fn key_file_must_be_exactly_160_valid_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let load = |bytes: &[u8]| {
+            let p = d.path().join("k.bin");
+            std::fs::write(&p, bytes).unwrap();
+            Keys::load(&p)
+        };
+        assert!(load(&[0u8; 160]).is_ok());
+        assert_eq!(load(&[0u8; 161]).err().unwrap().kind(), io::ErrorKind::InvalidData, "extra bytes are refused");
+        assert!(load(&[0u8; 1]).is_err());
+        assert!(load(&[]).is_err());
+        let mut bad = [0u8; 160];
+        bad[31] = 17; // magic size out of range
+        assert!(load(&bad).is_err());
+        assert_eq!(Keys::load(d.path().join("missing")).err().unwrap().kind(), io::ErrorKind::NotFound);
+    }
 }

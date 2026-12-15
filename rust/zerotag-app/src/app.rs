@@ -4,32 +4,34 @@
 
 use crate::hw::{Hardware, Image};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use zerotag_core::amiibo::{
-    generate, read_image, rotate_uid, write_image, Database, Entry, Facet, Item, Keys, Library, LibraryState,
+    generate, read_image, rotate_uid, store_new_backup, write_image, Database, Entry, Facet, Item, Keys, Library,
+    LibraryState,
 };
 use zerotag_core::audio::{self, Sound};
 use zerotag_core::cap_setup::Status as CapStatus;
 use zerotag_core::config::{save_setting, ApplicationConfig};
-use zerotag_core::online_update::download_amiibo_list;
 use zerotag_core::device_status::read_device_status;
 use zerotag_core::input::{Key, Routed};
+use zerotag_core::nfc::{FailKind, SessionResult};
+use zerotag_core::online_update::{download_amiibo_list, UpdateError};
 use zerotag_core::scan::{backup_stem, ScanIssue, ScanPhase, ScanSnapshot};
 use zerotag_ui::i18n::{format, tr};
 use zerotag_ui::screens::cap_setup::{self, CapSetupView};
 use zerotag_ui::screens::catalogue::{self, CatalogueRow, CatalogueView};
 use zerotag_ui::screens::detail::{self, Confirm, DetailView};
-use zerotag_ui::screens::emulation::{self, EmulationView};
+use zerotag_ui::screens::emulation::{self, EmulationView, ErrorKind};
 use zerotag_ui::screens::facets::{self, FacetRow, FacetsView};
 use zerotag_ui::screens::help::{self, HelpContext, HelpView};
-use zerotag_ui::screens::manual::{self, ManualView, PAGES as MANUAL_PAGES};
 use zerotag_ui::screens::library::{self, LibraryRow, LibraryView, Signature, Tab};
+use zerotag_ui::screens::manual::{self, ManualView, PAGES as MANUAL_PAGES};
 use zerotag_ui::screens::scan::{self as scan_screen, ScanIssueView, ScanPhaseView, ScanView};
-use zerotag_ui::screens::settings::{self, toggle_value, SettingsRow, SettingsView, Status};
+use zerotag_ui::screens::settings::{self, toggle_value, SettingsRow, SettingsView, Status, VISIBLE_ROWS};
 use zerotag_ui::thumbs::Thumbnails;
 use zerotag_ui::widgets::{clip_chars, Painter};
 use zerotag_ui::{Canvas, Fonts, Lang, Str};
@@ -39,6 +41,8 @@ const BANNER: Duration = Duration::from_millis(4000);
 const AUTOSAVE_QUIET: Duration = Duration::from_millis(1500);
 const FACETS: [Facet; 3] = [Facet::AmiiboSeries, Facet::Game, Facet::Type];
 const SETTINGS_ROWS: usize = 10;
+/// The first rows of Settings are toggles that Left/Right changes (language, rotation, sound, online).
+const TOGGLE_ROWS: usize = 4;
 const ANIMATION_STEP: Duration = Duration::from_millis(50);
 const DISPLAY_QUIET: Duration = Duration::from_millis(600);
 
@@ -132,13 +136,21 @@ fn handle_text_key(key: Key, query: &mut String) -> bool {
     }
 }
 
+fn error_kind(kind: FailKind) -> ErrorKind {
+    match kind {
+        FailKind::OverlayMissing => ErrorKind::Overlay,
+        FailKind::PermissionDenied => ErrorKind::Permissions,
+        FailKind::Other => ErrorKind::Generic,
+    }
+}
+
 /// Downloads the online catalogue to a file; `cancel` is polled. Injected so the tests need no network.
-pub type Downloader = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), String> + Send + Sync>;
+pub type Downloader = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), UpdateError> + Send + Sync>;
 
 /// The download running on its own thread.
 struct OnlineJob {
     cancel: Arc<AtomicBool>,
-    handle: JoinHandle<Result<(), String>>,
+    handle: JoinHandle<Result<(), UpdateError>>,
 }
 
 /// A scan that was read and written to the library.
@@ -202,6 +214,8 @@ pub struct App<H: Hardware> {
     last_anim: Instant,
 
     emu_error: Option<String>,
+    emu_error_kind: ErrorKind,
+    scan_failed_kind: ErrorKind,
     emu_started: Instant,
     last_stats_key: u64,
 
@@ -274,6 +288,8 @@ impl<H: Hardware> App<H> {
             manual_t0: now,
             last_anim: now,
             emu_error: None,
+            emu_error_kind: ErrorKind::Generic,
+            scan_failed_kind: ErrorKind::Generic,
             emu_started: now,
             last_stats_key: 0,
             cap_password: String::new(),
@@ -352,8 +368,11 @@ impl<H: Hardware> App<H> {
         path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
-    fn item_name(item: &Item) -> String {
-        item.entry.as_ref().map_or_else(|| format!("Inconnu {:08x}{:08x}", item.head, item.tail), |e| e.name.clone())
+    fn item_name(lang: Lang, item: &Item) -> String {
+        item.entry.as_ref().map_or_else(
+            || format(lang, Str::UnknownId, &[&format!("{:08x}{:08x}", item.head, item.tail)]),
+            |e| e.name.clone(),
+        )
     }
 
     fn is_favorite(&self, item: &Item) -> bool {
@@ -456,7 +475,7 @@ impl<H: Hardware> App<H> {
             return;
         }
         let job = self.online_job.take().expect("checked above");
-        match job.handle.join().unwrap_or_else(|_| Err("download crashed".into())) {
+        match job.handle.join().unwrap_or_else(|_| Err(UpdateError::Failed("download crashed".into()))) {
             Ok(()) => {
                 let before = self.db.entries().len();
                 self.cat_sel = 0;
@@ -473,7 +492,14 @@ impl<H: Hardware> App<H> {
                 audio::play(Sound::Blip);
             }
             Err(e) => {
-                self.say(format(self.lang, Str::UpdateFailed, &[&clip_chars(&e, 40)]), true);
+                let msg = match e {
+                    UpdateError::CurlMissing => self.t(Str::UpdateCurlMissing).to_owned(),
+                    UpdateError::Timeout => self.t(Str::UpdateTimeout).to_owned(),
+                    UpdateError::BadAnswer => self.t(Str::UpdateBadAnswer).to_owned(),
+                    // curl's own last line (English) or "cancelled" after the localized "Failed:".
+                    other => format(self.lang, Str::UpdateFailed, &[&clip_chars(&other.to_string(), 40)]),
+                };
+                self.say(msg, true);
                 audio::play(Sound::Error);
             }
         }
@@ -507,23 +533,19 @@ impl<H: Hardware> App<H> {
             self.scan_failed = Some("no image".into());
             return;
         };
-        let be32 = |o: usize| u32::from_be_bytes(image[o..o + 4].try_into().unwrap());
+        let be32 = |o: usize| u32::from_be_bytes([image[o], image[o + 1], image[o + 2], image[o + 3]]);
         let entry = self.db.find(be32(0x54), be32(0x58)).cloned();
-        let _ = std::fs::create_dir_all(&self.paths.library_dir);
         let stem = backup_stem(entry.as_ref(), &image);
-        let path = (1..)
-            .map(|n| {
-                let name = if n == 1 { stem.clone() } else { format!("{stem}_{n}") };
-                self.paths.library_dir.join(format!("{name}.bin"))
-            })
-            .find(|p| !p.exists())
-            .expect("an unused name");
-        if let Err(e) = write_image(&path, &image) {
-            self.scan_failed = Some(e.clone());
-            audio::play(Sound::Error);
-            self.say(format(self.lang, Str::BannerSaveFailed, &[&e]), true);
-            return;
-        }
+        let path = match store_new_backup(&self.paths.library_dir, &stem, &image) {
+            Ok(p) => p,
+            Err(e) => {
+                self.scan_failed = Some(e.clone());
+                self.scan_failed_kind = ErrorKind::Generic;
+                audio::play(Sound::Error);
+                self.say(format(self.lang, Str::BannerSaveFailed, &[&e]), true);
+                return;
+            }
+        };
         self.rescan();
         self.lib_query.clear();
         self.lib_sel = 0;
@@ -609,8 +631,15 @@ impl<H: Hardware> App<H> {
     }
 
     fn delete_item(&mut self, path: PathBuf) {
-        // Overwrite before removing: a backup is a tag dump.
-        let _ = std::fs::write(&path, [0u8; 540]);
+        // Overwrite before removing: a backup is a tag dump. Best effort (the user asked for the deletion, so a
+        // failed overwrite is only logged), but flushed to the card.
+        let zeroed = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &[0u8; 540]).and_then(|_| f.sync_all()));
+        if let Err(e) = zeroed {
+            eprintln!("could not overwrite {} before deleting it: {e}", path.display());
+        }
         let removed = std::fs::remove_file(&path).is_ok();
         if removed {
             self.state.forget(&Self::base_name(&path));
@@ -650,6 +679,7 @@ impl<H: Hardware> App<H> {
             return;
         }
         self.emu_error = None;
+        self.emu_error_kind = ErrorKind::Generic;
         self.last_stats_key = 0;
         self.emu_started = Instant::now();
         self.current = Some(path.clone());
@@ -659,6 +689,7 @@ impl<H: Hardware> App<H> {
             Ok(i) => i,
             Err(e) => {
                 self.emu_error = Some(e);
+                self.emu_error_kind = ErrorKind::Generic;
                 return;
             }
         };
@@ -680,7 +711,8 @@ impl<H: Hardware> App<H> {
                 audio::play(Sound::Start);
             }
             Err(e) => {
-                self.emu_error = Some(e);
+                self.emu_error_kind = error_kind(e.kind);
+                self.emu_error = Some(e.message);
                 audio::play(Sound::Error);
             }
         }
@@ -688,17 +720,31 @@ impl<H: Hardware> App<H> {
 
     fn stop_emulation(&mut self) {
         let Some(result) = self.hw.stop_emulation() else { return };
+        // What the reader wrote is kept even when the session also ended with an error.
+        let saved = self.save_emulated(&result);
         if let Some(e) = result.error {
+            self.emu_error_kind = error_kind(result.error_kind);
             self.emu_error = Some(e);
-        } else if result.changed {
-            if let Some(path) = self.current.clone() {
-                match write_image(&path, &result.image) {
-                    Ok(()) => self.say(format(self.lang, Str::BannerSaved, &[&Self::base_name(&path)]), false),
-                    Err(e) => self.say(format(self.lang, Str::BannerSaveFailed, &[&e]), true),
-                }
-                self.rescan();
+            if let Some(banner) = saved {
+                self.banner = Some((banner.0, banner.1, Instant::now() + BANNER));
             }
+        } else if let Some(banner) = saved {
+            self.say(banner.0, banner.1);
         }
+    }
+
+    /// Writes the final image of a session when the reader changed it; returns the banner to show.
+    fn save_emulated(&mut self, result: &SessionResult) -> Option<(String, bool)> {
+        if !result.changed {
+            return None;
+        }
+        let path = self.current.clone()?;
+        let banner = match write_image(&path, &result.image) {
+            Ok(()) => (format(self.lang, Str::BannerSaved, &[&Self::base_name(&path)]), false),
+            Err(e) => (format(self.lang, Str::BannerSaveFailed, &[&e]), true),
+        };
+        self.rescan();
+        Some(banner)
     }
 
     fn set_language(&mut self, lang: Lang) {
@@ -760,7 +806,7 @@ impl<H: Hardware> App<H> {
                 self.cap_ok = true;
                 self.cap_status = format(self.lang, Str::SetupCapDetected, &[&rev]);
             }
-            Err(e) => self.cap_status = e,
+            Err(e) => self.cap_status = e.message,
         }
     }
 
@@ -787,6 +833,7 @@ impl<H: Hardware> App<H> {
             }
             CapStatus::Ok => self.cap_message = Some(format(self.lang, Str::CapFailed, &[&"no SPI node"])),
             CapStatus::PasswordRefused => self.cap_message = Some(self.t(Str::CapBadPassword).to_owned()),
+            CapStatus::SudoMissing => self.cap_message = Some(self.t(Str::CapSudoMissing).to_owned()),
             CapStatus::Failed => self.cap_message = Some(format(self.lang, Str::CapFailed, &[&result.message])),
         }
         self.dirty = true;
@@ -979,10 +1026,12 @@ impl<H: Hardware> App<H> {
     }
 
     fn key_detail(&mut self, key: Key) {
-        let Some((path, head, tail, idx)) = self.current_item().map(|i| (i.path.clone(), i.head, i.tail, i.clone())) .map(|(p, h, t, i)| {
-            let idx = self.library.items().iter().position(|x| x.path == i.path).unwrap_or(0);
-            (p, h, t, idx)
-        }) else {
+        let Some((path, head, tail, idx)) =
+            self.current_item().map(|i| (i.path.clone(), i.head, i.tail, i.clone())).map(|(p, h, t, i)| {
+                let idx = self.library.items().iter().position(|x| x.path == i.path).unwrap_or(0);
+                (p, h, t, idx)
+            })
+        else {
             self.go(Screen::Library);
             return;
         };
@@ -1055,7 +1104,7 @@ impl<H: Hardware> App<H> {
         match key {
             Key::Up => self.settings_sel = self.settings_sel.saturating_sub(1),
             Key::Down => self.settings_sel = (self.settings_sel + 1).min(SETTINGS_ROWS - 1),
-            Key::Left if self.settings_sel <= 3 => match self.settings_sel {
+            Key::Left if self.settings_sel < TOGGLE_ROWS => match self.settings_sel {
                 0 => self.cycle_language(-1),
                 1 => self.toggle_rotation(),
                 2 => self.toggle_sound(),
@@ -1098,8 +1147,8 @@ impl<H: Hardware> App<H> {
         if self.settings_sel < self.settings_top {
             self.settings_top = self.settings_sel;
         }
-        if self.settings_sel >= self.settings_top + 4 {
-            self.settings_top = self.settings_sel - 3;
+        if self.settings_sel >= self.settings_top + VISIBLE_ROWS {
+            self.settings_top = self.settings_sel + 1 - VISIBLE_ROWS;
         }
     }
 
@@ -1165,7 +1214,8 @@ impl<H: Hardware> App<H> {
         if self.battery_read.is_none_or(|t| now.duration_since(t) > Duration::from_secs(10)) {
             self.battery_read = Some(now);
             let st = read_device_status();
-            let b = (st.battery_present && st.battery_percent >= 0).then_some((st.battery_percent, st.battery_charging));
+            let b =
+                (st.battery_present && st.battery_percent >= 0).then_some((st.battery_percent, st.battery_charging));
             if b != self.battery {
                 self.battery = b;
                 self.dirty = true;
@@ -1185,8 +1235,13 @@ impl<H: Hardware> App<H> {
         if !self.hw.emulation_running() {
             // The worker ended on its own (setup failure or timeout).
             if let Some(result) = self.hw.stop_emulation() {
+                let saved = self.save_emulated(&result);
                 if let Some(e) = result.error {
+                    self.emu_error_kind = error_kind(result.error_kind);
                     self.emu_error = Some(if e.is_empty() { self.t(Str::EmuInterrupted).into() } else { e });
+                }
+                if let Some(banner) = saved {
+                    self.say(banner.0, banner.1);
                 }
             }
             self.dirty = true;
@@ -1293,7 +1348,12 @@ impl<H: Hardware> App<H> {
         }
         self.hw.scan_snapshot().map_or_else(
             || "no scan".into(),
-            |sn| format!("{:?} progress={} issue={:?}@{} error={:?}", sn.phase, sn.progress, sn.issue, sn.issue_page, sn.error),
+            |sn| {
+                format!(
+                    "{:?} progress={} issue={:?}@{} error={:?}",
+                    sn.phase, sn.progress, sn.issue, sn.issue_page, sn.error
+                )
+            },
         )
     }
 
@@ -1315,7 +1375,8 @@ impl<H: Hardware> App<H> {
     }
 
     fn is_upcoming(entry: &Entry) -> bool {
-        !entry.release.is_empty() && entry.release.as_str() > chrono::Local::now().format("%Y-%m-%d").to_string().as_str()
+        !entry.release.is_empty()
+            && entry.release.as_str() > chrono::Local::now().format("%Y-%m-%d").to_string().as_str()
     }
 
     fn signature(item: &Item) -> Signature {
@@ -1355,7 +1416,7 @@ impl<H: Hardware> App<H> {
                         let it = &all[i];
                         LibraryRow {
                             id: it.entry.as_ref().map_or_else(String::new, |e| e.id.clone()),
-                            name: Self::item_name(it),
+                            name: Self::item_name(self.lang, it),
                             sub: it.entry.as_ref().map_or_else(|| it.uid.clone(), |e| e.amiibo_series.clone()),
                             favorite: self.is_favorite(it),
                             amiibo_series: it.entry.as_ref().map_or_else(String::new, |e| e.amiibo_series.clone()),
@@ -1429,12 +1490,24 @@ impl<H: Hardware> App<H> {
                         .collect();
                     (rows, None)
                 } else {
-                    let rows = self.facet_values().into_iter().map(|(v, n)| FacetRow { title: v, right: n.to_string() }).collect();
+                    let rows = self
+                        .facet_values()
+                        .into_iter()
+                        .map(|(v, n)| FacetRow { title: v, right: n.to_string() })
+                        .collect();
                     (rows, Some(self.facet_label(self.facet_browse)))
                 };
                 facets::render(
                     &mut p,
-                    &FacetsView { lang, browsing, rows: &rows, selected: self.facet_sel, top: self.facet_top, banner, battery },
+                    &FacetsView {
+                        lang,
+                        browsing,
+                        rows: &rows,
+                        selected: self.facet_sel,
+                        top: self.facet_top,
+                        banner,
+                        battery,
+                    },
                 );
             }
             Screen::Detail => match self.current_item() {
@@ -1460,7 +1533,7 @@ impl<H: Hardware> App<H> {
                     },
                 ),
                 Some(it) => {
-                    let name = Self::item_name(it);
+                    let name = Self::item_name(self.lang, it);
                     let file = Self::base_name(&it.path);
                     detail::render(
                         &mut p,
@@ -1490,11 +1563,17 @@ impl<H: Hardware> App<H> {
                 let running = self.hw.emulation_running();
                 let (name, id) = self
                     .current_item()
-                    .map(|i| (Self::item_name(i), i.entry.as_ref().map_or_else(String::new, |e| e.id.clone())))
+                    .map(|i| {
+                        (Self::item_name(self.lang, i), i.entry.as_ref().map_or_else(String::new, |e| e.id.clone()))
+                    })
                     .unwrap_or_default();
                 let uid = if running {
                     self.hw.current_image().map_or_else(String::new, |i| {
-                        [i[0], i[1], i[2], i[4], i[5], i[6], i[7]].iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+                        [i[0], i[1], i[2], i[4], i[5], i[6], i[7]]
+                            .iter()
+                            .map(|b| format!("{b:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(":")
                     })
                 } else {
                     String::new()
@@ -1509,6 +1588,7 @@ impl<H: Hardware> App<H> {
                         field: running && st.field,
                         selected: running && st.selected,
                         error: self.emu_error.as_deref(),
+                        error_kind: self.emu_error_kind,
                         reads: st.reads,
                         writes: st.writes,
                         rotations: st.rotations,
@@ -1524,7 +1604,14 @@ impl<H: Hardware> App<H> {
                 let rows = self.settings_rows();
                 settings::render(
                     &mut p,
-                    &SettingsView { lang, rows: &rows, selected: self.settings_sel, top: self.settings_top, banner, battery },
+                    &SettingsView {
+                        lang,
+                        rows: &rows,
+                        selected: self.settings_sel,
+                        top: self.settings_top,
+                        banner,
+                        battery,
+                    },
                 );
             }
             Screen::Scan => {
@@ -1536,7 +1623,7 @@ impl<H: Hardware> App<H> {
                         uid: saved.uid.clone(),
                     }
                 } else if let Some(msg) = &self.scan_failed {
-                    ScanPhaseView::Failed { message: msg.clone() }
+                    ScanPhaseView::Failed { message: msg.clone(), kind: self.scan_failed_kind }
                 } else {
                     match self.hw.scan_snapshot() {
                         None => ScanPhaseView::Opening,
@@ -1550,7 +1637,9 @@ impl<H: Hardware> App<H> {
                                 },
                             },
                             ScanPhase::Reading | ScanPhase::Done => ScanPhaseView::Reading { progress: sn.progress },
-                            ScanPhase::Failed => ScanPhaseView::Failed { message: sn.error },
+                            ScanPhase::Failed => {
+                                ScanPhaseView::Failed { message: sn.error, kind: error_kind(sn.error_kind) }
+                            }
                         },
                     }
                 };
@@ -1597,14 +1686,22 @@ impl<H: Hardware> App<H> {
         let keys_path = self.short_path(&self.paths.keys);
         let folder = self.short_path(&self.paths.library_dir);
         vec![
-            SettingsRow { title: t(Str::SettingsLanguage), value: format!("< {} >", self.lang.native_name()), ..Default::default() },
+            SettingsRow {
+                title: t(Str::SettingsLanguage),
+                value: format!("< {} >", self.lang.native_name()),
+                ..Default::default()
+            },
             SettingsRow {
                 title: t(Str::SettingsRotation),
                 detail: t(Str::HelpRotation),
                 value: toggle_value(self.lang, self.uid_rotation),
                 ..Default::default()
             },
-            SettingsRow { title: t(Str::SettingsSound), value: toggle_value(self.lang, self.sound), ..Default::default() },
+            SettingsRow {
+                title: t(Str::SettingsSound),
+                value: toggle_value(self.lang, self.sound),
+                ..Default::default()
+            },
             SettingsRow {
                 title: t(Str::SettingsOnline),
                 detail: t(Str::OnlineHint),
@@ -1614,7 +1711,11 @@ impl<H: Hardware> App<H> {
             SettingsRow { title: t(Str::SettingsUpdate), detail: self.update_detail(), ..Default::default() },
             SettingsRow {
                 title: t(Str::SetupCap),
-                detail: if self.cap_status.is_empty() { t(Str::SetupNotChecked) } else { clip_chars(&self.cap_status, 70) },
+                detail: if self.cap_status.is_empty() {
+                    t(Str::SetupNotChecked)
+                } else {
+                    clip_chars(&self.cap_status, 70)
+                },
                 status: Some(if self.cap_ok { Status::Ok } else { Status::Error }),
                 ..Default::default()
             },
@@ -1627,7 +1728,11 @@ impl<H: Hardware> App<H> {
             SettingsRow {
                 title: t(Str::SetupFolder),
                 detail: if self.library_ok {
-                    format(self.lang, Str::SetupFolderInfo, &[&folder, &self.library.items().len(), &self.db.entries().len()])
+                    format(
+                        self.lang,
+                        Str::SetupFolderInfo,
+                        &[&folder, &self.library.items().len(), &self.db.entries().len()],
+                    )
                 } else {
                     format(self.lang, Str::SetupFolderAbsent, &[&folder])
                 },
@@ -1669,7 +1774,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
     use zerotag_core::cap_setup::CapSetupResult;
-    use zerotag_core::nfc::{RotateUid, SessionResult};
+    use zerotag_core::nfc::{Error as NfcError, RotateUid, SessionResult};
 
     #[derive(Default)]
     struct Shared {
@@ -1679,7 +1784,7 @@ mod tests {
         /// Its worker is alive.
         running: bool,
         started: Vec<Image>,
-        start_error: Option<String>,
+        start_error: Option<NfcError>,
         stop_result: Option<SessionResult>,
         autosave: Option<Image>,
         setup_calls: Vec<String>,
@@ -1698,12 +1803,12 @@ mod tests {
         fn spi_available(&self) -> bool {
             self.0.borrow().spi
         }
-        fn probe(&mut self) -> Result<u8, String> {
+        fn probe(&mut self) -> Result<u8, NfcError> {
             Ok(2)
         }
-        fn start_emulation(&mut self, image: &Image, _rotate: Option<RotateUid>) -> Result<(), String> {
+        fn start_emulation(&mut self, image: &Image, _rotate: Option<RotateUid>) -> Result<(), NfcError> {
             let mut s = self.0.borrow_mut();
-            if let Some(e) = s.start_error.clone() {
+            if let Some(e) = s.start_error.take() {
                 return Err(e);
             }
             s.started.push(*image);
@@ -1727,12 +1832,26 @@ mod tests {
             let mut s = self.0.borrow_mut();
             s.running = false;
             let was = std::mem::replace(&mut s.open, false);
-            was.then(|| s.stop_result.take().unwrap_or(SessionResult { error: None, changed: false, image: [0; 540] }))
+            was.then(|| {
+                s.stop_result.take().unwrap_or(SessionResult {
+                    error: None,
+                    error_kind: FailKind::Other,
+                    changed: false,
+                    image: [0; 540],
+                })
+            })
         }
         fn start_scan(&mut self) {
             let mut s = self.0.borrow_mut();
             s.scans_started += 1;
-            s.scan = Some(ScanSnapshot { phase: ScanPhase::Opening, progress: 0, issue: ScanIssue::None, issue_page: 0, error: String::new() });
+            s.scan = Some(ScanSnapshot {
+                phase: ScanPhase::Opening,
+                progress: 0,
+                issue: ScanIssue::None,
+                issue_page: 0,
+                error: String::new(),
+                error_kind: FailKind::Other,
+            });
         }
         fn scan_snapshot(&self) -> Option<ScanSnapshot> {
             self.0.borrow().scan.clone()
@@ -1983,7 +2102,8 @@ mod tests {
         let mut changed = [0u8; 540];
         changed.copy_from_slice(&original);
         changed[0x100] ^= 0xFF;
-        e.mock.0.borrow_mut().stop_result = Some(SessionResult { error: None, changed: true, image: changed });
+        e.mock.0.borrow_mut().stop_result =
+            Some(SessionResult { error: None, error_kind: FailKind::Other, changed: true, image: changed });
         press(&mut e.app, Key::Esc);
         assert_eq!(e.app.screen, Screen::Detail);
         assert_eq!(std::fs::read(&path).unwrap(), changed);
@@ -2004,10 +2124,71 @@ mod tests {
         assert!(e.app.banner.as_ref().is_some_and(|b| b.0 == tr(Lang::Fr, Str::BannerAutosaved)));
         press(&mut e.app, Key::Esc);
 
-        e.mock.0.borrow_mut().start_error = Some("cannot open /dev/spidev0.2: No such file or directory".into());
+        e.mock.0.borrow_mut().start_error = Some(NfcError::with_kind(
+            "cannot open /dev/spidev0.2: No such file or directory",
+            FailKind::OverlayMissing,
+        ));
         press(&mut e.app, Key::Enter);
         assert_eq!(e.app.screen, Screen::Emulating);
         assert!(e.app.emu_error.as_deref().is_some_and(|m| m.contains("spidev")));
+        assert_eq!(e.app.emu_error_kind, ErrorKind::Overlay);
+        // A permission problem on the same device is not reported as a missing overlay.
+        press(&mut e.app, Key::Esc);
+        e.mock.0.borrow_mut().start_error =
+            Some(NfcError::with_kind("cannot open /dev/spidev0.2: Permission denied", FailKind::PermissionDenied));
+        press(&mut e.app, Key::Enter);
+        assert_eq!(e.app.emu_error_kind, ErrorKind::Permissions);
+    }
+
+    #[test]
+    fn what_the_reader_wrote_is_saved_even_when_the_session_also_failed() {
+        let Some(mut e) = with_one_backup() else { return };
+        let path = e.app.current.clone().unwrap();
+        let mut changed = [0u8; 540];
+        changed.copy_from_slice(&std::fs::read(&path).unwrap());
+        changed[0x100] ^= 0xFF;
+        // Stopped by the user.
+        press(&mut e.app, Key::Enter);
+        e.mock.0.borrow_mut().stop_result = Some(SessionResult {
+            error: Some("SPI transfer failed".into()),
+            error_kind: FailKind::Other,
+            changed: true,
+            image: changed,
+        });
+        press(&mut e.app, Key::Esc);
+        assert_eq!(std::fs::read(&path).unwrap(), changed);
+        // Worker ended on its own.
+        let mut again = changed;
+        again[0x101] ^= 0xFF;
+        press(&mut e.app, Key::Enter);
+        {
+            let mut s = e.mock.0.borrow_mut();
+            s.running = false;
+            s.stop_result = Some(SessionResult {
+                error: Some("SPI transfer failed".into()),
+                error_kind: FailKind::Other,
+                changed: true,
+                image: again,
+            });
+        }
+        e.app.tick(Instant::now());
+        assert_eq!(std::fs::read(&path).unwrap(), again);
+        assert!(e.app.emu_error.is_some());
+    }
+
+    #[test]
+    fn unknown_figures_are_named_in_the_current_language() {
+        let item = Item {
+            path: "x.bin".into(),
+            head: 1,
+            tail: 2,
+            entry: None,
+            signature_checked: false,
+            signature_ok: false,
+            uid: String::new(),
+        };
+        assert_eq!(App::<Mock>::item_name(Lang::En, &item), "Unknown 0000000100000002");
+        assert_eq!(App::<Mock>::item_name(Lang::Fr, &item), "Inconnu 0000000100000002");
     }
 
     #[test]
@@ -2017,8 +2198,12 @@ mod tests {
         {
             let mut s = e.mock.0.borrow_mut();
             s.running = false; // the worker died on its own (setup failure)
-            s.stop_result =
-                Some(SessionResult { error: Some("ST25R3916 init failed at: oscillator".into()), changed: false, image: [0; 540] });
+            s.stop_result = Some(SessionResult {
+                error: Some("ST25R3916 init failed at: oscillator".into()),
+                error_kind: FailKind::Other,
+                changed: false,
+                image: [0; 540],
+            });
         }
         e.app.tick(Instant::now());
         assert_eq!(e.app.emu_error.as_deref(), Some("ST25R3916 init failed at: oscillator"));
@@ -2040,7 +2225,10 @@ mod tests {
         press(&mut e.app, Key::Down);
         press(&mut e.app, Key::Left); // sound toggles with Left too (it was off in this test: now on)
         let conf = std::fs::read_to_string(&e.app.paths.config).unwrap();
-        assert!(conf.contains("language=en") && conf.contains("uid_rotation=yes") && conf.contains("sound=yes"), "{conf}");
+        assert!(
+            conf.contains("language=en") && conf.contains("uid_rotation=yes") && conf.contains("sound=yes"),
+            "{conf}"
+        );
         for _ in 0..3 {
             press(&mut e.app, Key::Up);
         }
@@ -2069,7 +2257,18 @@ mod tests {
         let mut canvas = Canvas::new(320, 170, 0);
         for lang in [Lang::Fr, Lang::En, Lang::Ja, Lang::Zh] {
             e.app.set_language(lang);
-            for screen in [Screen::Library, Screen::Catalogue, Screen::Facets, Screen::Detail, Screen::Emulating, Screen::Settings, Screen::CapSetup, Screen::Scan, Screen::Help, Screen::Manual] {
+            for screen in [
+                Screen::Library,
+                Screen::Catalogue,
+                Screen::Facets,
+                Screen::Detail,
+                Screen::Emulating,
+                Screen::Settings,
+                Screen::CapSetup,
+                Screen::Scan,
+                Screen::Help,
+                Screen::Manual,
+            ] {
                 e.app.screen = screen;
                 e.app.render(&mut canvas);
             }
@@ -2092,7 +2291,14 @@ mod tests {
     }
 
     fn scan_snapshot(phase: ScanPhase, progress: u32) -> ScanSnapshot {
-        ScanSnapshot { phase, progress, issue: ScanIssue::None, issue_page: 0, error: String::new() }
+        ScanSnapshot {
+            phase,
+            progress,
+            issue: ScanIssue::None,
+            issue_page: 0,
+            error: String::new(),
+            error_kind: FailKind::Other,
+        }
     }
 
     #[test]
@@ -2264,7 +2470,7 @@ mod tests {
         let c = calls.clone();
         e.app.downloader = Arc::new(move |dest, _| {
             c.fetch_add(1, Ordering::SeqCst);
-            std::fs::write(dest, fake_online_list()).map_err(|e| e.to_string())
+            std::fs::write(dest, fake_online_list()).map_err(|e| UpdateError::Failed(e.to_string()))
         });
         press(&mut e.app, Key::F1);
         for _ in 0..4 {
@@ -2303,14 +2509,19 @@ mod tests {
     fn a_failed_download_is_reported_and_leaves_the_catalogue_alone() {
         let Some(mut e) = env(true, true) else { return };
         e.app.online = true;
-        e.app.downloader = Arc::new(|_, _| Err("curl is not installed (sudo apt install curl)".into()));
+        e.app.downloader = Arc::new(|_, _| Err(UpdateError::CurlMissing));
         let before = e.app.db.entries().len();
         e.app.start_online_update();
         wait_online(&mut e);
         assert_eq!(e.app.db.entries().len(), before);
         let banner = e.app.banner.clone().unwrap();
-        assert!(banner.1 && banner.0.contains("curl is not installed"), "{}", banner.0);
-        assert!(banner.0.chars().count() < 60); // the reason is cut to 40 characters
+        assert!(banner.1 && banner.0 == tr(Lang::Fr, Str::UpdateCurlMissing), "{}", banner.0);
+        // curl's own message (English) goes after the localized "Failed:" and is cut to 40 characters.
+        e.app.downloader = Arc::new(|_, _| Err(UpdateError::Failed("x".repeat(100))));
+        e.app.start_online_update();
+        wait_online(&mut e);
+        let banner = e.app.banner.clone().unwrap();
+        assert!(banner.1 && banner.0.starts_with("Échec : ") && banner.0.chars().count() < 60, "{}", banner.0);
     }
 
     #[test]
@@ -2324,7 +2535,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
             s.store(true, Ordering::SeqCst);
-            Err("cancelled".into())
+            Err(UpdateError::Cancelled)
         });
         e.app.start_online_update();
         drop(e); // would hang here if the download were not told to stop

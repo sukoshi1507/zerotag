@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use zerotag_core::cap_setup::{self, CapSetupResult};
-use zerotag_core::nfc::{open_cap, CapConfig, EmulationSession, RotateUid, SessionResult, SpiBus};
+use zerotag_core::nfc::{open_cap, CapConfig, EmulationSession, Error, RotateUid, SessionResult, SpiBus};
 use zerotag_core::scan::{ScanSession, ScanSnapshot};
 
 pub type Image = [u8; 540];
@@ -24,8 +24,8 @@ pub trait Hardware {
     /// The SPI device of the Cap exists (the overlay is loaded).
     fn spi_available(&self) -> bool;
     /// Opens the chip and returns its revision.
-    fn probe(&mut self) -> Result<u8, String>;
-    fn start_emulation(&mut self, image: &Image, rotate: Option<RotateUid>) -> Result<(), String>;
+    fn probe(&mut self) -> Result<u8, Error>;
+    fn start_emulation(&mut self, image: &Image, rotate: Option<RotateUid>) -> Result<(), Error>;
     fn emulation_running(&self) -> bool;
     fn stats(&self) -> LiveStats;
     /// The image as the reader currently sees it (UID included).
@@ -57,12 +57,12 @@ impl Hardware for RealHardware {
         Path::new(&self.cfg.spi_device).exists()
     }
 
-    fn probe(&mut self) -> Result<u8, String> {
-        open_cap(&self.cfg).map(|chip| chip.revision()).map_err(|e| e.0)
+    fn probe(&mut self) -> Result<u8, Error> {
+        open_cap(&self.cfg).map(|chip| chip.revision())
     }
 
-    fn start_emulation(&mut self, image: &Image, rotate: Option<RotateUid>) -> Result<(), String> {
-        let chip = open_cap(&self.cfg).map_err(|e| e.0)?;
+    fn start_emulation(&mut self, image: &Image, rotate: Option<RotateUid>) -> Result<(), Error> {
+        let chip = open_cap(&self.cfg)?;
         let log: Option<zerotag_core::nfc::LogFn> = std::env::var_os("ZEROTAG_DEBUG")
             .map(|_| Box::new(|m: &str| eprintln!("emu: {m}")) as zerotag_core::nfc::LogFn);
         self.session = Some(EmulationSession::start(chip, image, 0, rotate, log));

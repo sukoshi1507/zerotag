@@ -248,8 +248,11 @@ impl Keypad {
             return vec![k];
         }
         let Ok(rd) = fs::read_dir("/dev/input") else { return Vec::new() };
-        let mut paths: Vec<PathBuf> =
-            rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("event"))).collect();
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("event")))
+            .collect();
         paths.sort();
         paths.iter().filter_map(Keypad::open).collect()
     }
@@ -267,7 +270,8 @@ impl Keypad {
         }
         let mut out = Vec::new();
         let whole = self.buf.len() / INPUT_EVENT_SIZE * INPUT_EVENT_SIZE;
-        for ev in self.buf[..whole].chunks_exact(INPUT_EVENT_SIZE) {
+        let (events, _partial) = self.buf.as_chunks::<INPUT_EVENT_SIZE>();
+        for ev in events {
             let kind = u16::from_ne_bytes([ev[16], ev[17]]);
             let c = u16::from_ne_bytes([ev[18], ev[19]]);
             let value = i32::from_ne_bytes([ev[20], ev[21], ev[22], ev[23]]);
@@ -418,25 +422,67 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} not found"))
         };
         for (name, v) in [
-            ("KEY_ESC", code::ESC), ("KEY_1", code::K1), ("KEY_9", code::K9), ("KEY_0", code::K0),
-            ("KEY_BACKSPACE", code::BACKSPACE), ("KEY_TAB", code::TAB), ("KEY_Q", code::Q), ("KEY_P", code::P),
-            ("KEY_LEFTBRACE", code::LEFTBRACE), ("KEY_RIGHTBRACE", code::RIGHTBRACE), ("KEY_ENTER", code::ENTER),
-            ("KEY_A", code::A), ("KEY_L", code::L), ("KEY_SEMICOLON", code::SEMICOLON),
-            ("KEY_APOSTROPHE", code::APOSTROPHE), ("KEY_GRAVE", code::GRAVE), ("KEY_LEFTSHIFT", code::LEFTSHIFT),
-            ("KEY_BACKSLASH", code::BACKSLASH), ("KEY_Z", code::Z), ("KEY_M", code::M), ("KEY_COMMA", code::COMMA),
-            ("KEY_DOT", code::DOT), ("KEY_SLASH", code::SLASH), ("KEY_RIGHTSHIFT", code::RIGHTSHIFT),
-            ("KEY_KPASTERISK", code::KPASTERISK), ("KEY_SPACE", code::SPACE), ("KEY_F1", code::F1),
-            ("KEY_F2", code::F2), ("KEY_F3", code::F3), ("KEY_F4", code::F4), ("KEY_NUMLOCK", code::NUMLOCK),
-            ("KEY_SCROLLLOCK", code::SCROLLLOCK), ("KEY_KP7", code::KP7), ("KEY_KP8", code::KP8),
-            ("KEY_KP9", code::KP9), ("KEY_KPMINUS", code::KPMINUS), ("KEY_KP4", code::KP4), ("KEY_KP5", code::KP5),
-            ("KEY_KP6", code::KP6), ("KEY_KP1", code::KP1), ("KEY_KP2", code::KP2), ("KEY_KP3", code::KP3),
-            ("KEY_KP0", code::KP0), ("KEY_KPDOT", code::KPDOT), ("KEY_ZENKAKUHANKAKU", code::ZENKAKUHANKAKU),
-            ("KEY_102ND", code::K102ND), ("KEY_RO", code::RO), ("KEY_KATAKANA", code::KATAKANA),
-            ("KEY_HIRAGANA", code::HIRAGANA), ("KEY_HENKAN", code::HENKAN),
-            ("KEY_KATAKANAHIRAGANA", code::KATAKANAHIRAGANA), ("KEY_MUHENKAN", code::MUHENKAN),
-            ("KEY_KPENTER", code::KPENTER), ("KEY_SYSRQ", code::SYSRQ), ("KEY_UP", code::UP),
-            ("KEY_PAGEUP", code::PAGEUP), ("KEY_LEFT", code::LEFT), ("KEY_RIGHT", code::RIGHT),
-            ("KEY_DOWN", code::DOWN), ("KEY_PAGEDOWN", code::PAGEDOWN), ("KEY_DELETE", code::DELETE),
+            ("KEY_ESC", code::ESC),
+            ("KEY_1", code::K1),
+            ("KEY_9", code::K9),
+            ("KEY_0", code::K0),
+            ("KEY_BACKSPACE", code::BACKSPACE),
+            ("KEY_TAB", code::TAB),
+            ("KEY_Q", code::Q),
+            ("KEY_P", code::P),
+            ("KEY_LEFTBRACE", code::LEFTBRACE),
+            ("KEY_RIGHTBRACE", code::RIGHTBRACE),
+            ("KEY_ENTER", code::ENTER),
+            ("KEY_A", code::A),
+            ("KEY_L", code::L),
+            ("KEY_SEMICOLON", code::SEMICOLON),
+            ("KEY_APOSTROPHE", code::APOSTROPHE),
+            ("KEY_GRAVE", code::GRAVE),
+            ("KEY_LEFTSHIFT", code::LEFTSHIFT),
+            ("KEY_BACKSLASH", code::BACKSLASH),
+            ("KEY_Z", code::Z),
+            ("KEY_M", code::M),
+            ("KEY_COMMA", code::COMMA),
+            ("KEY_DOT", code::DOT),
+            ("KEY_SLASH", code::SLASH),
+            ("KEY_RIGHTSHIFT", code::RIGHTSHIFT),
+            ("KEY_KPASTERISK", code::KPASTERISK),
+            ("KEY_SPACE", code::SPACE),
+            ("KEY_F1", code::F1),
+            ("KEY_F2", code::F2),
+            ("KEY_F3", code::F3),
+            ("KEY_F4", code::F4),
+            ("KEY_NUMLOCK", code::NUMLOCK),
+            ("KEY_SCROLLLOCK", code::SCROLLLOCK),
+            ("KEY_KP7", code::KP7),
+            ("KEY_KP8", code::KP8),
+            ("KEY_KP9", code::KP9),
+            ("KEY_KPMINUS", code::KPMINUS),
+            ("KEY_KP4", code::KP4),
+            ("KEY_KP5", code::KP5),
+            ("KEY_KP6", code::KP6),
+            ("KEY_KP1", code::KP1),
+            ("KEY_KP2", code::KP2),
+            ("KEY_KP3", code::KP3),
+            ("KEY_KP0", code::KP0),
+            ("KEY_KPDOT", code::KPDOT),
+            ("KEY_ZENKAKUHANKAKU", code::ZENKAKUHANKAKU),
+            ("KEY_102ND", code::K102ND),
+            ("KEY_RO", code::RO),
+            ("KEY_KATAKANA", code::KATAKANA),
+            ("KEY_HIRAGANA", code::HIRAGANA),
+            ("KEY_HENKAN", code::HENKAN),
+            ("KEY_KATAKANAHIRAGANA", code::KATAKANAHIRAGANA),
+            ("KEY_MUHENKAN", code::MUHENKAN),
+            ("KEY_KPENTER", code::KPENTER),
+            ("KEY_SYSRQ", code::SYSRQ),
+            ("KEY_UP", code::UP),
+            ("KEY_PAGEUP", code::PAGEUP),
+            ("KEY_LEFT", code::LEFT),
+            ("KEY_RIGHT", code::RIGHT),
+            ("KEY_DOWN", code::DOWN),
+            ("KEY_PAGEDOWN", code::PAGEDOWN),
+            ("KEY_DELETE", code::DELETE),
             ("KEY_HELP", code::HELP),
         ] {
             assert_eq!(value(name), v, "{name}");

@@ -181,7 +181,7 @@ mod tests {
         }
         assert_eq!(star_pos(0.0, 0), (8, 133, 1));
         // star 2 has speed 3: 3 * 14 = 42 px per second towards the left
-        assert_eq!(star_pos(1.0, 2).0, (((2i32 * 97) % 304 - 42).rem_euclid(304)) + 8);
+        assert_eq!(star_pos(1.0, 2).0, ((194i32 - 42).rem_euclid(304)) + 8);
     }
 
     #[test]

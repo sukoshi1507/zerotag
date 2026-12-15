@@ -8,7 +8,7 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplicationConfig {
     pub dark_mode: bool,
-    /// fr, en, ja
+    /// fr, en, ja, zh
     pub language: String,
     /// New UID after each read session.
     pub uid_rotation: bool,
@@ -80,7 +80,8 @@ impl ApplicationConfig {
                 "online" => self.online = parse_bool(v).unwrap_or(self.online),
                 "language" => self.language = v.trim().to_ascii_lowercase(),
                 "dark_mode" => {
-                    self.dark_mode = parse_bool(v).ok_or_else(|| format!("invalid dark_mode value at line {}", i + 1))?
+                    self.dark_mode =
+                        parse_bool(v).ok_or_else(|| format!("invalid dark_mode value at line {}", i + 1))?
                 }
                 _ => {}
             }
@@ -100,7 +101,14 @@ pub fn save_setting(path: impl AsRef<Path>, key: &str, value: &str) -> Result<()
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("could not create parent directory: {e}"))?;
     }
-    let old = fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    // A missing file is normal (first save); any other failure must not end with the file rewritten from nothing.
+    let old = match fs::read(path) {
+        Ok(bytes) => {
+            String::from_utf8(bytes).map_err(|_| "config file is not valid UTF-8, left untouched".to_string())?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("could not read the config file: {e}")),
+    };
     let mut lines: Vec<String> = old.lines().map(str::to_owned).collect();
 
     // Find the [application] section and its end.
@@ -139,12 +147,32 @@ pub fn save_setting(path: impl AsRef<Path>, key: &str, value: &str) -> Result<()
     }
     let mut out = lines.join("\n");
     out.push('\n');
-    fs::write(path, out).map_err(|_| "could not open file for writing".to_string())
+    crate::fsutil::write_atomic(path, out.as_bytes(), 0o644)
+        .map_err(|e| format!("could not write the config file: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_setting_edge_cases() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("c.ini");
+        // First save creates the file; later saves keep comments and other keys.
+        save_setting(&p, "sound", "no").unwrap();
+        fs::write(&p, "# mine\n[application]\nsound=no\nlanguage=fr\n[other]\nx=1\n").unwrap();
+        save_setting(&p, "sound", "yes").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "# mine\n[application]\nsound=yes\nlanguage=fr\n[other]\nx=1\n");
+        // Not UTF-8: refused, file untouched.
+        fs::write(&p, [0xff, 0xfe, b'\n']).unwrap();
+        assert!(save_setting(&p, "sound", "yes").is_err());
+        assert_eq!(fs::read(&p).unwrap(), [0xff, 0xfe, b'\n']);
+        // Unreadable (a directory): refused rather than treated as missing.
+        let dir = d.path().join("dir");
+        fs::create_dir(&dir).unwrap();
+        assert!(save_setting(&dir, "sound", "yes").is_err());
+    }
 
     #[test]
     fn defaults_and_load() {
@@ -154,7 +182,13 @@ mod tests {
         let c = ApplicationConfig::load(&p).unwrap();
         assert_eq!(
             c,
-            ApplicationConfig { dark_mode: false, language: "en".into(), uid_rotation: true, sound: false, online: true }
+            ApplicationConfig {
+                dark_mode: false,
+                language: "en".into(),
+                uid_rotation: true,
+                sound: false,
+                online: true
+            }
         );
         assert!(ApplicationConfig::load(d.path().join("missing")).is_err());
     }

@@ -47,16 +47,28 @@ fn lower(s: &str) -> String {
     s.to_ascii_lowercase()
 }
 
-/// Lower-case and drop the accents of Latin-1 letters: "Pokémon" matches "pokemon" and the other way round.
+/// Lower-case and drop the accents of Latin letters: "Pokémon" matches "pokemon" and the other way round.
+/// Ligatures expand ("Straße" = "strasse", "Œuvre" = "oeuvre", "Æ" = "ae").
 fn fold(s: &str) -> String {
     const MAP: &[u8; 32] = b"aaaaaaaceeeeiiiidnooooo/ouuuuypy"; // U+00E0..U+00FF
-    s.chars()
-        .map(|c| match c as u32 {
-            cp @ 0xC0..=0xDF => MAP[(cp + 0x20 - 0xE0) as usize] as char,
-            cp @ 0xE0..=0xFF => MAP[(cp - 0xE0) as usize] as char,
-            _ => c.to_ascii_lowercase(),
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            'ß' => out.push_str("ss"),
+            'æ' | 'Æ' => out.push_str("ae"),
+            'œ' | 'Œ' => out.push_str("oe"),
+            'ð' | 'Ð' => out.push('d'),
+            'þ' | 'Þ' => out.push_str("th"),
+            'ø' | 'Ø' => out.push('o'),
+            '÷' | '×' => out.push(c),
+            _ => match c as u32 {
+                cp @ 0xC0..=0xDF => out.push(MAP[(cp + 0x20 - 0xE0) as usize] as char),
+                cp @ 0xE0..=0xFF => out.push(MAP[(cp - 0xE0) as usize] as char),
+                _ => out.push(c.to_ascii_lowercase()),
+            },
+        }
+    }
+    out
 }
 
 fn words_of(query: &str) -> Vec<String> {
@@ -165,9 +177,7 @@ impl Database {
             self.entries.push(e);
             added += 1;
         }
-        self.entries.sort_by(|a, b| {
-            (&a.amiibo_series, &a.name, &a.id).cmp(&(&b.amiibo_series, &b.name, &b.id))
-        });
+        self.entries.sort_by(|a, b| (&a.amiibo_series, &a.name, &a.id).cmp(&(&b.amiibo_series, &b.name, &b.id)));
         added
     }
 
@@ -261,6 +271,17 @@ mod tests {
         assert_eq!(d.search("").len(), 3);
         assert_eq!(d.search("zelda link").len(), 1);
         assert_eq!(d.search("01010000000e").len(), 1); // hex id
+    }
+
+    #[test]
+    fn fold_handles_ligatures_and_edge_letters() {
+        assert_eq!(fold("Straße"), "strasse");
+        assert_eq!(fold("ÆON æ"), "aeon ae");
+        assert_eq!(fold("Œuvre œ"), "oeuvre oe");
+        assert_eq!(fold("ÿ Ý"), "y y");
+        assert_eq!(fold("ÀÉÎÕÜ àéîõü"), "aeiou aeiou");
+        assert_eq!(fold("Ñandú Ç"), "nandu c");
+        assert_eq!(fold("a×b÷c"), "a×b÷c");
     }
 
     #[test]
